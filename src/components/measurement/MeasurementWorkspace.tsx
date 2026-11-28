@@ -1917,12 +1917,15 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
      </DialogContent></Dialog>
      <Dialog open={!!distribution} onOpenChange={open => { if (!open) setDistribution(null); }}><DialogContent className="max-w-3xl"><DialogTitle>Distribuição dos saldos por medição</DialogTitle>
        <DialogDescription>Metas por item: 10% do saldo após a 3ª medição na 4ª e na 5ª; restante da infraestrutura e demais serviços nas 6ª–8ª. O saldo de sinalização e extintores vai para a 11ª. Estes lançamentos permanecem em rascunho e exigem conferência da execução antes do envio fiscal.</DialogDescription>
-       {distribution && <><p className="text-sm">{distribution.rows.length} itens · {distribution.changes} parcelas a ajustar.</p>
+       {distribution && <><p className="text-sm">{distribution.rows.length} itens · {distribution.changes} parcelas a ajustar. Cada lote confirma até 8 itens na nuvem.</p>
          <div className="max-h-64 overflow-auto text-xs"><table className="w-full"><thead><tr><th className="text-left">EAP</th><th className="text-left">Prédio</th><th className="text-right">Saldo</th><th className="text-right">4ª</th><th className="text-right">5ª</th><th className="text-right">6ª</th><th className="text-right">7ª</th><th className="text-right">8ª</th><th className="text-right">11ª</th></tr></thead><tbody>{distribution.rows.map(row => <tr key={row.serviceId} className="border-t"><td>{row.item}</td><td>{row.building}</td><td className="text-right">{row.baseBalance}</td>{[4,5,6,7,8,11].map(number => <td key={number} className="text-right">{row.targets[number] || '—'}</td>)}</tr>)}</tbody></table></div>
          {!!distribution.warnings.length && <div role="alert" className="max-h-28 overflow-auto rounded border border-amber-300 bg-amber-50 p-2 text-xs">{distribution.warnings.map(warning => <p key={warning}>{warning}</p>)}</div>}
          <div className="flex justify-end gap-2"><button className={button} onClick={() => setDistribution(null)}>Cancelar</button>
            <button className={button} disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed || !distribution.changes}
-             onClick={() => queueCommand('period:distribution', w => applyFiscalDistribution(w, actor, planningProject!, distribution), () => setDistribution(null))}>Confirmar distribuição nas minutas</button></div></>}
+             onClick={() => queueCommand('period:distribution', w => applyFiscalDistribution(w, actor, planningProject!, distribution, 8), () => {
+               const refreshed = proposeFiscalDistribution(current.current!, planningProject!);
+               setDistribution(refreshed.changes ? refreshed : null);
+             })}>Aplicar próximo lote</button></div></>}
        {error && <p role="alert" className="text-red-700">{error}</p>}
      </DialogContent></Dialog>
 

@@ -40,6 +40,22 @@ function fixture(): MeasurementWorkspace {
 }
 
 describe('distribuição das minutas fiscais', () => {
+  it('confirma lotes pequenos sem perder saldos nem repetir parcelas', () => {
+    let current = fixture();
+    const actor = { id: 'user', name: 'Engenheiro', canEdit: true };
+    const initial = proposeFiscalDistribution(current, project);
+    let commits = 0;
+    while (proposeFiscalDistribution(current, project).changes) {
+      current = applyFiscalDistribution(current, actor, project, proposeFiscalDistribution(current, project), 1);
+      commits++;
+      expect(commits).toBeLessThanOrEqual(initial.rows.length);
+    }
+    expect(commits).toBe(3);
+    expect(current.audit).toHaveLength(commits);
+    expect(entryQuantity(current, 'period-3', 'alarm')).toBe(20);
+    expect(entryQuantity(current, 'period-4', 'alarm')).toBe(8);
+    expect(entryQuantity(current, 'period-11', 'sign')).toBe(100);
+  });
   it('aplica 10% do saldo por item na 4ª e 5ª e prioriza eletrodutos na 6ª', () => {
     const before = fixture();
     const proposal = proposeFiscalDistribution(before, project);

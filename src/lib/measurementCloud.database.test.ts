@@ -91,6 +91,7 @@ beforeAll(async()=>{
   await db.exec(await readFile(new URL('../../drizzle/migrations/0011_measurement_backup_digests.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261119170000_measurement_bulletin_fields.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261128190000_measurement_december_fiscal_split.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261128210000_measurement_fiscal_split_operational_order.sql',import.meta.url),'utf8'));
  const f=measurementFixture(); f.project.id=projectId; f.plans[0].id=planId; f.plans[0].storagePath=`${projectId}/${planId}/drawing.png`;
  base=prepareIncorporation(await createIncorporationBackup(f.project,f.plans,[])).candidate;
 },20000);
@@ -138,6 +139,31 @@ describe('documento operacional v2 sem histórico acumulado',()=>{
   const rpc=command.changes.bulletins?'patch_measurement_bulletin_v2':'commit_measurement_operation_v2';
   return (await db.query<{value:unknown}>(`SELECT ${rpc}($1,$2) value`,[projectId,JSON.stringify(command)])).rows[0].value;
  };
+ it('grava o desdobramento em v2 com a nova 5ª na posição fiscal correta',async()=>{
+  const before=structuredClone(base);
+  const dates=[
+    ['2026-08-24','2026-09-29'],['2026-09-30','2026-10-29'],['2026-10-30','2026-11-28'],
+    ['2026-11-29','2026-12-28'],['2026-12-29','2027-01-27'],['2027-01-28','2027-02-26'],
+    ['2027-02-27','2027-03-28'],['2027-03-29','2027-04-27'],['2027-04-28','2027-05-27'],
+    ['2027-05-28','2027-06-26'],
+  ];
+  before.periods=dates.map(([startDate,endDate],index)=>({
+    ...(before.periods[index]??{id:`00000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,status:'draft'}),
+    number:index+1,startDate,endDate,status:'draft',
+  }));
+  const current=await convert(before);
+  const next=splitDecemberMeasurement(current,actor,'00000000-0000-4000-8000-000000000999');
+  const receipt=await send(current,next);
+  expect(await send(current,next)).toEqual(receipt);
+  const saved=await loadOperational();
+  expect(saved.periods).toHaveLength(11);
+  expect(saved.periods.map(p=>p.number)).toEqual(Array.from({length:11},(_,i)=>i+1));
+  expect(saved.periods[3].endDate).toBe('2026-12-14');
+  expect(saved.periods[4]).toMatchObject({id:'00000000-0000-4000-8000-000000000999',number:5,startDate:'2026-12-15',endDate:'2026-12-28'});
+  expect(saved.periods[10].endDate).toBe('2027-06-26');
+  expect(saved.entries).toEqual(current.entries);
+  await seed();
+ });
  it('salva campos do boletim em transação curta e preserva as demais coleções',async()=>{
   const current=await convert();
   const first=editMeasuredBulletin(current,actor,'m1',{contract:{artNumber:'ART A'}});
