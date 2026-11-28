@@ -125,13 +125,18 @@ export function proposeFiscalDistribution(w: MeasurementWorkspace, project: Proj
   return { rows, changes, warnings };
 }
 
-export function applyFiscalDistribution(w: MeasurementWorkspace, actor: MeasurementActor, project: Project, proposal: FiscalDistribution) {
+export function applyFiscalDistribution(w: MeasurementWorkspace, actor: MeasurementActor, project: Project, proposal: FiscalDistribution, maxRows = Number.POSITIVE_INFINITY) {
   const fresh = proposeFiscalDistribution(w, project);
   if (JSON.stringify(fresh) !== JSON.stringify(proposal)) throw Error('A Medição mudou desde a prévia. Confira os saldos novamente.');
   if (proposal.rows.some(row => row.warnings.some(warning => warning.includes('execução vinculada à Produção'))))
     throw Error('Há execução da Produção acima de uma parcela proposta. Concilie os itens indicados antes de aplicar.');
+  const pendingRows = proposal.rows.filter(row => Object.entries(row.targets).some(([key, target]) => {
+    const period = w.periods.find(period => period.number === Number(key))!;
+    return Math.abs(detailTotal(entryFor(w, period.id, row.serviceId).rows) - target) > 1e-8;
+  }));
+  if (!pendingRows.length) return w;
   return transactMeasurement(w, actor, 'Distribuir saldo fiscal proposto', next => {
-    for (const row of proposal.rows) for (const [key, target] of Object.entries(row.targets)) {
+    for (const row of pendingRows.slice(0, maxRows)) for (const [key, target] of Object.entries(row.targets)) {
       const period = next.periods.find(period => period.number === Number(key))!;
       const previous = entryFor(next, period.id, row.serviceId);
       if (Math.abs(detailTotal(previous.rows) - target) <= 1e-8) continue;
