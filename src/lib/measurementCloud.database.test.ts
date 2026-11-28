@@ -15,6 +15,7 @@ import { measurementConcurrentCommand } from './measurementConcurrentCommand';
 import { deleteMeasuredPeriod, restoreMeasuredPeriod } from './measurementLifecycle';
 import { fromOperationalWorkspace, measurementOperation, type MeasurementOperationalWorkspace } from './measurementOperational';
 import { measurementBulletin } from './measurementWorkspace';
+import { splitDecemberMeasurement } from './measurementFiscalSplit';
 const projectId='00000000-0000-4000-8000-000000000001', userId='00000000-0000-4000-8000-000000000002', planId='00000000-0000-4000-8000-000000000003';
 type DeltaAudit = MeasurementWorkspace['audit'][number] & {periodDelta?: {kind:string;periodId:string;afterPeriod?:MeasuredPeriod}};
 const actor={id:userId,name:'Teste',canEdit:true,canReview:true};
@@ -35,6 +36,7 @@ beforeAll(async()=>{
  CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT '${userId}'::uuid $$;
  CREATE FUNCTION has_org_role(uuid,uuid,org_role[]) RETURNS boolean LANGUAGE sql AS $$ SELECT $2='${projectId}'::uuid AND coalesce(current_setting('test.role',true),'owner')::public.org_role=ANY($3) $$;
  CREATE TABLE projects(id uuid PRIMARY KEY,organization_id uuid);
+ CREATE TABLE task_daily_logs(id uuid PRIMARY KEY,project_id uuid,task_id text,log_date date,data jsonb);
  GRANT SELECT ON projects TO authenticated;
  CREATE TABLE additives(project_id uuid,id text,data jsonb);
  CREATE TABLE storage.objects(bucket_id text,name text);
@@ -88,10 +90,39 @@ beforeAll(async()=>{
   await db.exec(await readFile(new URL('../../supabase/migrations/20261115210000_measurement_backup_digests.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../drizzle/migrations/0011_measurement_backup_digests.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261119170000_measurement_bulletin_fields.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261128190000_measurement_december_fiscal_split.sql',import.meta.url),'utf8'));
  const f=measurementFixture(); f.project.id=projectId; f.plans[0].id=planId; f.plans[0].storagePath=`${projectId}/${planId}/drawing.png`;
  base=prepareIncorporation(await createIncorporationBackup(f.project,f.plans,[])).candidate;
 },20000);
 afterAll(async()=>{await db.close();});
+it('grava o desdobramento excepcional de dezembro e preserva os IDs fiscais na nuvem simulada',async()=>{
+  const before=structuredClone(base);
+  const dates=[
+    ['2026-08-24','2026-09-29'],['2026-09-30','2026-10-29'],['2026-10-30','2026-11-28'],
+    ['2026-11-29','2026-12-28'],['2026-12-29','2027-01-27'],['2027-01-28','2027-02-26'],
+    ['2027-02-27','2027-03-28'],['2027-03-29','2027-04-27'],['2027-04-28','2027-05-27'],
+    ['2027-05-28','2027-06-26'],
+  ];
+  before.periods=dates.map(([startDate,endDate],index)=>({
+    ...(before.periods[index]??{id:`00000000-0000-4000-8000-${String(index+100).padStart(12,'0')}`,status:'draft'}),
+    number:index+1,startDate,endDate,status:'draft',
+  }));
+  await seed(before);
+  const oldIds=before.periods.map(period=>period.id);
+  const next=splitDecemberMeasurement(before,actor,'00000000-0000-4000-8000-000000000999');
+  await commit(next,before.revision);
+  const saved=(await db.query<{value:MeasurementWorkspace}>('SELECT load_measurement_workspace($1) value',[projectId])).rows[0].value;
+  expect(saved.periods).toHaveLength(11);
+  expect(saved.periods[3].endDate).toBe('2026-12-14');
+  expect(saved.periods[4]).toMatchObject({number:5,startDate:'2026-12-15',endDate:'2026-12-28'});
+  expect(saved.periods.filter(period=>period.id!=='00000000-0000-4000-8000-000000000999').map(period=>period.id)).toEqual(oldIds);
+  await seed(before);
+  await db.query('INSERT INTO task_daily_logs(id,project_id,task_id,data) VALUES($1,$2,$3,$4)',
+    ['00000000-0000-4000-8000-000000000777',projectId,'detectors',JSON.stringify({actualQuantity:2,measurementPeriod:{number:4,startDate:'2026-11-29',endDate:'2026-12-28'}})]);
+  await expect(commit(next,before.revision)).rejects.toThrow('Produção vinculada');
+  await db.query('DELETE FROM task_daily_logs WHERE project_id=$1',[projectId]);
+  await seed();
+},20000);
 describe('documento operacional v2 sem histórico acumulado',()=>{
  const loadOperational=async()=>fromOperationalWorkspace((await db.query<{value:MeasurementOperationalWorkspace}>(
   'SELECT load_measurement_workspace($1) value',[projectId])).rows[0].value);

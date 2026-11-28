@@ -1,4 +1,4 @@
-import { buildPhysicalFinancialSchedule, measurementValuesByMonth, type MonthlyAllocations } from '@/lib/physicalFinancialSchedule';
+import { buildPhysicalFinancialSchedule, measurementValuesByMonth, measurementValuesByPeriod, type MonthlyAllocations } from '@/lib/physicalFinancialSchedule';
 import MonthlyPortionEditor from './gantt/MonthlyPortionEditor';
 import { getAllTasks } from '@/data/sampleProject';
 import { replaceProjectTasksById } from '@/lib/taskTree';
@@ -44,6 +44,8 @@ export default function OperationalGanttChart({ project, confirmedAdditives = NO
   const monthly = useMemo(() => monthlyPresentation ? buildPhysicalFinancialSchedule(operationalProject, confirmedMeasurement ?? null, confirmedAdditives) : undefined,
     [monthlyPresentation, operationalProject, confirmedMeasurement, confirmedAdditives]);
   const fiscalTotals = useMemo(() => monthlyPresentation ? measurementValuesByMonth(confirmedMeasurement ?? null) : undefined,
+    [monthlyPresentation, confirmedMeasurement]);
+  const fiscalPeriodTotals = useMemo(() => monthlyPresentation ? measurementValuesByPeriod(confirmedMeasurement ?? null) : undefined,
     [monthlyPresentation, confirmedMeasurement]);
   const monthlyRows = useMemo(() => monthly ? new Map(monthly.rows.map(row => [row.id, row])) : undefined, [monthly]);
   const selectedMonthly = editMonthlyId ? monthlyRows?.get(editMonthlyId) : undefined;
@@ -145,6 +147,7 @@ export default function OperationalGanttChart({ project, confirmedAdditives = NO
       monthlyRows={monthlyRows}
       measuredReferences={monthlyPresentation ? measured.references : undefined}
       measurementValues={fiscalTotals}
+      measurementPeriodValues={fiscalPeriodTotals}
       onEditMonthly={onSaveMonthly ? setEditMonthlyId : undefined}
       onProjectChange={updateOperationalProject}
       displayOnlyTaskIds={new Set([...measured.lockedIds].filter(id => id.startsWith('measured:')))}

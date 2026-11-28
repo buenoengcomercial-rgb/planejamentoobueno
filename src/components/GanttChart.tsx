@@ -62,6 +62,7 @@ interface GanttChartProps {
   measuredReferences?: ReadonlyMap<string, MeasuredScheduleReference[]>;
   monthlyRows?: ReadonlyMap<string, ReturnType<typeof buildPhysicalFinancialSchedule>['rows'][number]>;
   measurementValues?: Readonly<Record<string, number>>;
+  measurementPeriodValues?: Readonly<Record<string, Array<{ number: number; value: number; draft: boolean }>>>;
   onEditMonthly?: (id: string) => void;
   financialForecastNode?: React.ReactNode | null;
   monthlyFinancialForecast?: Array<{
@@ -99,7 +100,7 @@ export default function GanttChart({
   onEditSuspension,
   financialForecastNode,
   monthlyFinancialForecast,
-  monthlyRows, measurementValues, onEditMonthly, measuredReferences,
+  monthlyRows, measurementValues, measurementPeriodValues, onEditMonthly, measuredReferences,
   lockedTaskLabels = {},
   displayOnlyTaskIds,
   contractedQuantityAdjustments,
@@ -177,7 +178,7 @@ export default function GanttChart({
     setExportingPdf(mode);
     try {
       const { exportSchedulePdf } = await import('@/lib/schedulePdf');
-      await exportSchedulePdf({ project, monthlyRows, measurementValues, suspensionMap, byChapter: mode === 'chapters' });
+      await exportSchedulePdf({ project, monthlyRows, measurementValues, measurementPeriodValues, suspensionMap, byChapter: mode === 'chapters' });
     } catch (error) {
       toast.error(error instanceof Error && error.message === 'O cronograma está sem atividades para exportar.'
         ? error.message : 'Não foi possível gerar o PDF do cronograma. Tente novamente.');
@@ -2335,7 +2336,7 @@ export default function GanttChart({
                                       Reprogramada: {task.operationalReschedule.startDate} → {task.operationalReschedule.endDate}
                                     </p>
                                   )}
-                                  {onEditMonthly && !readOnly && !statusOnly && (monthlyRows?.get(task.id)?.balance ?? 0) > 0 && (
+                                  {onEditMonthly && !readOnly && !statusOnly && !monthlyRows?.get(task.id)?.fiscalDraft && (monthlyRows?.get(task.id)?.balance ?? 0) > 0 && (
                                     <button type="button" className="absolute right-0 top-0 rounded p-0.5 text-blue-700 hover:bg-blue-100"
                                       onClick={() => onEditMonthly(task.id)} aria-label={`Programar parcelas de ${task.name}`} title="Programar parcelas mensais">
                                       <CalendarClock className="h-3 w-3" />
@@ -2922,7 +2923,19 @@ export default function GanttChart({
                                     style={{ left: left + 1, width: Math.max(1, right - left - 2) }}
                                     title={`${monthlyPeriodLabel(month)} · ${label} medido · ${references?.join(' / ') || cell.evidence?.join(' / ') || ''}`}>{label}</div>;
                                 })}
-                                {!statusOnly && task.operationalReschedule?.monthlySegments?.length && (() => {
+                                {!statusOnly && monthlyRows?.get(task.id)?.fiscalDraft && Object.entries(monthlyRows.get(task.id)!.planned).map(([month, cell]) => {
+                                  const begin = parseISODateLocal(`${month}-01`);
+                                  const next = new Date(begin.getFullYear(), begin.getMonth() + 1, 1);
+                                  const left = diffDays(projectStart, begin) * dayWidth;
+                                  const width = diffDays(begin, next) * dayWidth;
+                                  const row = monthlyRows.get(task.id)!;
+                                  const label = row.quantity ? monthlyPercentage(cell.quantity / row.quantity) : '';
+                                  return <div key={month} data-testid={`gantt-planned-${task.id}-${month}`}
+                                    className="absolute bottom-0.5 z-10 flex h-3.5 items-center justify-center overflow-hidden rounded bg-blue-600 px-0.5 text-[9px] font-semibold text-white"
+                                    style={{ left: left + 1, width: Math.max(1, width - 2) }}
+                                    title={`${monthlyPeriodLabel(month)} · ${label} previsto em minuta de medição; conferir execução antes do envio fiscal`}>{label}</div>;
+                                })}
+                                {!statusOnly && !monthlyRows?.get(task.id)?.fiscalDraft && task.operationalReschedule?.monthlySegments?.length && (() => {
                                   const segments = task.operationalReschedule.monthlySegments;
                                   const row = monthlyRows?.get(task.id);
                                   const portions = new Map<string, { start: Date; end: Date; quantity: number; dates: string[] }>();
@@ -2968,7 +2981,7 @@ export default function GanttChart({
                                         ? 'Item suprimido'
                                         : 'Aguardando aditivo'}
                                   </div>
-                                ) : task.operationalReschedule?.monthlySegments?.length || (monthlyRows?.get(task.id)?.balance === 0 && Object.keys(monthlyRows.get(task.id)!.measured).length) ? null : (() => {
+                                ) : monthlyRows?.get(task.id)?.fiscalDraft || task.operationalReschedule?.monthlySegments?.length || (monthlyRows?.get(task.id)?.balance === 0 && Object.keys(monthlyRows.get(task.id)!.measured).length) ? null : (() => {
                                   const barLeft = currentLeft;
                                   const barWidth = currentWidth;
                                   return (

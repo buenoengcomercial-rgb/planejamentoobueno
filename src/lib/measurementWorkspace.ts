@@ -17,7 +17,7 @@ export interface MeasuredService {
   additiveAdjustments?: { additiveId: string; additiveVersion: number; compositionId: string; firstNumber: number; net: number; valueDeltaWithBDI: number; valueDeltaNoBDI: number }[];
 }
 export interface MeasuredRow extends ProductionQuantityDetail {
-  origin?: { logId?: string; date?: string; kind: 'daily' | 'period' | 'snapshot' | 'manual'; originalRowId?: string };
+  origin?: { logId?: string; date?: string; kind: 'daily' | 'period' | 'snapshot' | 'manual' | 'fiscal_proposal'; originalRowId?: string };
 }
 export interface MeasuredEntry { projectId: string; measurementId: string; serviceId: string; rows: MeasuredRow[] }
 export interface MeasuredBulletin { projectName: string; contract: ContractInfo; issueDate: string }

@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import type { Additive, Project } from '@/types/project';
 import type { MeasurementWorkspace } from '@/lib/measurementWorkspace';
-import { buildPhysicalFinancialSchedule, isValidMonthlyAllocation, measurementValuesByMonth, monthlyPercentage, monthlyPeriodLabel, roundQuantity, type MonthlyAllocations } from '@/lib/physicalFinancialSchedule';
+import { buildPhysicalFinancialSchedule, isValidMonthlyAllocation, measurementValuesByMonth, measurementValuesByPeriod, monthlyPercentage, monthlyPeriodLabel, roundQuantity, type MonthlyAllocations } from '@/lib/physicalFinancialSchedule';
 
 type Result = ReturnType<typeof buildPhysicalFinancialSchedule>;
 type Row = Result['rows'][number];
@@ -37,6 +37,7 @@ export default function PhysicalFinancialGrid({ project, measurement, additives,
   const [error, setError] = useState('');
   const selected = rows.find(row => row.id === edit?.id);
   const receipts = useMemo(() => measurementValuesByMonth(measurement), [measurement]);
+  const receiptDetails = useMemo(() => measurementValuesByPeriod(measurement), [measurement]);
   const summary = useMemo(() => totals(rows, months), [rows, months]);
   const groups = useMemo(() => {
     const nested = new Map(phases.map(phase => [phase.id, phases.filter(child => child.parentId === phase.id)]));
@@ -148,7 +149,8 @@ export default function PhysicalFinancialGrid({ project, measurement, additives,
           <th className="whitespace-nowrap p-2 text-right" scope="col">Total contratado</th><th className="p-2 text-right" scope="col">Saldo</th>
           {months.map(month => <th className="min-w-28 p-2 text-right" key={month} scope="col">{monthLabel(month)}<div className="whitespace-nowrap text-xs font-normal text-emerald-700" title="Valor da medição">
             {receipts[month] !== undefined ? currency(receipts[month]) : '—'}
-          </div></th>)}
+          </div>{(receiptDetails[month]?.length ?? 0) > 1 && receiptDetails[month].map(period =>
+            <div key={period.number} className="whitespace-nowrap text-[10px] font-normal text-muted-foreground">{period.number}ª {period.draft ? 'minuta' : 'medição'}: {currency(period.value)}</div>)}</th>)}
         </tr></thead>
         <tbody>
           {groups.filter(group => group.ancestors.every(id => !collapsed.has(id))).map(({ phase, depth, all, own }) => {
@@ -182,7 +184,7 @@ export default function PhysicalFinancialGrid({ project, measurement, additives,
                 <td className="whitespace-nowrap border-t p-2 text-right">{quantity(row.balance)}</td>
                 {months.map(month => {
                   const actual = row.measured[month], planned = row.planned[month];
-                  const editable = !!onSave && (row.balance > 0 || !!planned);
+                  const editable = !!onSave && !row.fiscalDraft && (row.balance > 0 || !!planned);
                   const text = planned ? `${percentage(planned.quantity, row.quantity)} · ${currency(planned.value)}` : '—';
                   return <td key={month} className="border-l border-t p-1 text-right" onDragOver={event => {
                     if (editable && drag?.id === row.id && drag.month !== month) event.preventDefault();

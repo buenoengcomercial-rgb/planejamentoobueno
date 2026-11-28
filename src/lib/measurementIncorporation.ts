@@ -74,11 +74,12 @@ export function prepareIncorporation(backup: IncorporationBackup): Incorporation
         candidate.importedKeys.push(`empty-${key}`); continue;
       }
       const matches = log.measurementPeriod
-        ? periods.filter(p => log.measurementPeriod!.measurementId ? p.id === log.measurementPeriod!.measurementId : p.number === log.measurementPeriod!.number && p.startDate === log.measurementPeriod!.startDate && p.endDate === log.measurementPeriod!.endDate)
+        ? periods.filter(p => log.measurementPeriod!.measurementId ? p.id === log.measurementPeriod!.measurementId
+          : p.startDate === log.measurementPeriod!.startDate && p.endDate === log.measurementPeriod!.endDate)
         : periods.filter(p => log.date >= p.startDate && log.date <= p.endDate);
       if (matches.length !== 1) { issue('ambiguous-period', log.id, `${task.name} · ${log.date || 'por período'}: destino não identificado sem ambiguidade.`); continue; }
       const period = matches[0];
-      if (log.measurementPeriod && (period.number !== log.measurementPeriod.number || period.startDate !== log.measurementPeriod.startDate || period.endDate !== log.measurementPeriod.endDate)) { issue('conflicting-period', log.id, 'ID do período e datas/número discordam.'); continue; }
+      if (log.measurementPeriod && (period.startDate !== log.measurementPeriod.startDate || period.endDate !== log.measurementPeriod.endDate)) { issue('conflicting-period', log.id, 'ID do período e datas discordam.'); continue; }
       let rows = editableQuantityRows(log);
       if (!rows.length && log.actualQuantity > 0) rows = [{ ...newMeasuredRow(`preserved-${log.id}`), comment: `Dado preservado · ${log.measurementPeriod ? `${period.number}ª medição` : log.date.split('-').reverse().join('/')}`, multiplier: log.actualQuantity }];
       if (Math.abs(detailTotal(rows) - log.actualQuantity) > 1e-8) issue('detail-difference', log.id, `Detalhe ${detailTotal(rows)} difere do registrado ${log.actualQuantity}.`);

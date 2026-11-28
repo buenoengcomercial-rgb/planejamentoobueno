@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Task, DailyProductionLog } from '@/types/project';
-import { productionMeasurementPeriods, quantityForMeasurement, newMeasurementProductionRecord } from './productionMeasurementPeriods';
+import { productionMeasurementPeriods, quantityForMeasurement, newMeasurementProductionRecord, recordInMeasurement } from './productionMeasurementPeriods';
 import { applyDailyProductionLogs } from './dailyProductionLogs';
 import { collectProductionForDate } from '@/hooks/useDailyReportProduction';
 
@@ -35,5 +35,15 @@ describe('produção por período de medição', () => {
     const p = { ...project, measurementDraft: { number: 2, startDate: '2026-09-15', endDate: '2026-10-15' } };
     expect(productionMeasurementPeriods(p)[1].blockedReason).toContain('sobrepõe');
     expect(project.measurementDraft?.startDate).toBe('2026-10-01');
+  });
+  it('mantém o vínculo de Produção legado pela janela original após renumerar a 5ª como 6ª', () => {
+    const legacy = { id: 'legacy', date: '', actualQuantity: 5, plannedQuantity: 0,
+      measurementPeriod: { number: 5, startDate: '2026-12-29', endDate: '2027-01-27' } } as DailyProductionLog;
+    const newFifth = { key: 'new', number: 5, startDate: '2026-12-15', endDate: '2026-12-28' };
+    const sixth = { key: 'old', number: 6, startDate: '2026-12-29', endDate: '2027-01-27' };
+    expect(recordInMeasurement(legacy, newFifth)).toBe(false);
+    expect(recordInMeasurement(legacy, sixth)).toBe(true);
+    expect(quantityForMeasurement([legacy], sixth.startDate, sixth.endDate, 6).period).toBe(5);
+    expect(quantityForMeasurement([legacy], newFifth.startDate, newFifth.endDate, 5).period).toBe(0);
   });
 });

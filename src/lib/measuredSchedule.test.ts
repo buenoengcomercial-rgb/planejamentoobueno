@@ -32,6 +32,7 @@ it('usa o dia 05 ou o primeiro dia de segunda a sexta sem feriado', () => {
   const calendar = { uf: 'RO', municipio: 'Porto Velho' };
   expect(measurementReferenceDate('2026-11-28', calendar)).toBe('2026-11-05');
   expect(measurementReferenceDate('2026-12-28', calendar)).toBe('2026-12-07');
+  expect(measurementReferenceDate('2026-12-28', calendar, '2026-12-15')).toBe('2026-12-15');
   expect(measurementReferenceDate('2027-09-28', calendar)).toBe('2027-09-06');
   expect(measurementReferenceDate('2024-09-28', { uf: 'AM', municipio: 'Manaus' })).toBe('2024-09-06');
 });

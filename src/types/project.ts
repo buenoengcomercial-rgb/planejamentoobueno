@@ -928,6 +928,8 @@ export interface Project {
   laborDimensioningSettings?: LaborDimensioningSettings;
   /** Calendário operacional persistido e sincronizado da obra. */
   scheduleCalendar?: ProjectScheduleCalendar;
+  /** Pedido de dilação registrado como proposta, sem alterar o contrato aprovado. */
+  scheduleExtensionProposal?: { requestedDays: number; previousOperationalEndDate: string; proposedOperationalEndDate: string; status: 'requested'; recordedAt: string };
   /** Estado visual persistido da UI (ex.: capítulos minimizados na EAP). */
   uiState?: ProjectUiState;
   /** Dados contratuais usados no boletim de medição. */

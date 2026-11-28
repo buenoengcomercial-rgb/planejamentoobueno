@@ -15,6 +15,7 @@ interface SchedulePdfInput {
   project: Project;
   monthlyRows: ReadonlyMap<string, MonthlyRow>;
   measurementValues?: Readonly<Record<string, number>>;
+  measurementPeriodValues?: Readonly<Record<string, Array<{ number: number; value: number; draft: boolean }>>>;
   suspensionMap?: Readonly<Record<string, AdditiveScheduleSuspensionMeta>>;
   byChapter?: boolean;
 }
@@ -47,7 +48,7 @@ export function buildSchedulePdfData({ project, monthlyRows, measurementValues =
   const includeMonth = (month: string | undefined) => {
     if (month && executionMonth(`${month}-01`)) months.add(month);
   };
-  Object.keys(measurementValues).forEach(includeMonth);
+  Object.entries(measurementValues).forEach(([month, value]) => { if (value !== 0) includeMonth(month); });
 
   const groups = phases.flatMap(phase => {
     const rows = sortTasksForSchedule(flattenTaskTree(phase.tasks)).flatMap(task => {
@@ -68,7 +69,9 @@ export function buildSchedulePdfData({ project, monthlyRows, measurementValues =
       addPortions(measured, monthly?.measured);
       if (!suspended && progress < 100 && (!monthly || monthly.balance > 0)) {
         const segments = task.operationalReschedule?.monthlySegments;
-        if (segments?.length) {
+        if (monthly?.manual) {
+          addPortions(planned, monthly.planned);
+        } else if (segments?.length) {
           const quantities: MonthlyRow['planned'] = {};
           for (const segment of segments) {
             const month = executionMonth(segment.startDate);
@@ -76,8 +79,6 @@ export function buildSchedulePdfData({ project, monthlyRows, measurementValues =
             (quantities[month] ??= { quantity: 0, value: 0 }).quantity += segment.quantity;
           }
           addPortions(planned, quantities);
-        } else if (monthly?.manual) {
-          addPortions(planned, monthly.planned);
         } else {
           const start = task.startDate;
           const first = executionMonth(start);
@@ -165,6 +166,8 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
     doc.setFillColor('#dbeafe').rect(margin + 42, legendY - 3, 4, 3, 'F');
     doc.text('Saldo planejado', margin + 48, legendY);
     doc.text('Valores das medições por competência (R$)', margin + 86, legendY);
+    if (Object.values(input.measurementPeriodValues ?? {}).some(periods => periods.some(item => item.draft)))
+      doc.text('* valor em minuta, sujeito a conferência fiscal', margin + 184, legendY);
   }
 
   blocks.forEach((block, index) => {
@@ -204,7 +207,8 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
       head: [[
         ...(byChapter ? ['Capítulo'] : ['EAP', 'Atividade', 'Execução\n(%)']),
         ...block.map<CellInput>(month => ({
-          content: `${monthlyPeriodLabel(month).replace('/', '\n')}${measurementValues[month] === undefined ? '' : `\n${money.format(measurementValues[month])}`}`,
+          content: `${monthlyPeriodLabel(month).replace('/', '\n')}${measurementValues[month] === undefined ? '' : `\n${money.format(measurementValues[month])}`}${(input.measurementPeriodValues?.[month]?.length ?? 0) > 1
+            ? `\n${input.measurementPeriodValues![month].map(period => `${period.number}ª: ${money.format(period.value)}${period.draft ? '*' : ''}`).join('\n')}` : ''}`,
           styles: { halign: 'center', cellPadding: { top: 1.4, bottom: 1.4, left: 0.8, right: 0.8 } },
         })),
       ]],
