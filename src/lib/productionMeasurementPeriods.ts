@@ -27,7 +27,13 @@ export function newMeasurementProductionRecord(period: ProductionMeasurementPeri
     measurementPeriod: { number: period.number, startDate: period.startDate, endDate: period.endDate, ...(period.measurementId ? { measurementId: period.measurementId } : {}) } };
 }
 export function recordInMeasurement(log: DailyProductionLog, period: ProductionMeasurementPeriod): boolean {
-  return log.measurementPeriod?.measurementId ? log.measurementPeriod.measurementId === period.measurementId : log.measurementPeriod?.number === period.number;
+  const recorded = log.measurementPeriod;
+  if (!recorded) return false;
+  if (recorded.measurementId) return recorded.measurementId === period.measurementId;
+  return recorded.startDate && recorded.endDate
+    ? recorded.startDate === period.startDate && recorded.endDate === period.endDate
+      || recorded.number === period.number && recorded.startDate <= period.endDate && recorded.endDate >= period.startDate
+    : recorded.number === period.number;
 }
 export function productionRecordBlock(project: Pick<Project, 'measurements' | 'measurementDraft'>, log: DailyProductionLog): string | undefined {
   const periods = productionMeasurementPeriods(project);
@@ -41,9 +47,13 @@ export function quantityForMeasurement(logs: DailyProductionLog[], start: string
   for (const log of logs) {
     const qty = log.actualQuantity || 0;
     if (log.measurementPeriod) {
-      const belongs = log.measurementPeriod.measurementId ? log.measurementPeriod.measurementId === measurementId : log.measurementPeriod.number === number;
+      const belongs = log.measurementPeriod.measurementId ? log.measurementPeriod.measurementId === measurementId
+        : log.measurementPeriod.startDate && log.measurementPeriod.endDate
+          ? log.measurementPeriod.startDate === start && log.measurementPeriod.endDate === end
+            || log.measurementPeriod.number === number && log.measurementPeriod.startDate <= end && log.measurementPeriod.endDate >= start
+          : log.measurementPeriod.number === number;
       if (belongs) { period += qty; hasLogsInPeriod ||= qty > 0; }
-      else if (log.measurementPeriod.number < number) prior += qty;
+      else if (log.measurementPeriod.endDate ? log.measurementPeriod.endDate < start : log.measurementPeriod.number < number) prior += qty;
     } else if (log.date && log.date < start) prior += qty;
     else if (log.date && log.date >= start && log.date <= end) { period += qty; hasLogsInPeriod ||= qty > 0; }
   }

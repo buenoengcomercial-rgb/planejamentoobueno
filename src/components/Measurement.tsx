@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useMemo, useState, useEffect, useRef, type MouseEvent } from 'react';
+import { lazy, memo, Suspense, useMemo, useCallback, useState, useEffect, useRef, type MouseEvent } from 'react';
 import { cloudMeasurementRepository } from '@/lib/measurementCloudRepository';
 import { supabase } from '@/integrations/supabase/client';
 import { withReadDeadline } from '@/lib/readDeadline';
@@ -42,6 +42,7 @@ import { validateMeasurement, summarizeIssues, type ValidationIssue } from '@/li
 import MeasurementValidationPanel from '@/components/MeasurementValidationPanel';
 import { summarizeDailyReportsForPeriod } from '@/lib/dailyReportSummary';
 import { toast } from '@/hooks/use-toast';
+import { registerScheduleExtensionProposal } from '@/lib/scheduleExtensionProposal';
 
 interface MeasurementProps {
   /** Explicit activation only after independent incorporation; never inferred from Project. */
@@ -56,18 +57,40 @@ interface MeasurementProps {
   onOpenDailyReport?: (dateISO: string, measurementFilter?: string) => void;
 }
 
+/** Keep the fiscal preview stable when unrelated operational collections change. */
+function useStablePlanningProject(project: Project): Project {
+  const reference = useRef(project);
+  const previous = reference.current;
+  if (previous.id !== project.id || previous.phases !== project.phases
+    || previous.scheduleCalendar !== project.scheduleCalendar || previous.startDate !== project.startDate
+    || previous.endDate !== project.endDate || previous.scheduleExtensionProposal !== project.scheduleExtensionProposal
+    || previous.additives !== project.additives || previous.budgetItems !== project.budgetItems) reference.current = project;
+  return reference.current;
+}
+
 // ───────────────────────── Componente principal ─────────────────────────
 export default function Measurement(props: MeasurementProps) {
+  const currentProject = useRef(props.project);
+  currentProject.current = props.project;
+  const { independentWorkspace, onProjectChange } = props;
   const analyticProject = useMemo(() => ({
     budgetItems: props.project.budgetItems,
     analyticCompositions: props.project.analyticCompositions,
   }), [props.project.budgetItems, props.project.analyticCompositions]);
-  if (props.independentWorkspace) return <Suspense fallback={<p>Carregando Medição…</p>}><StableIndependentMeasurement {...props.independentWorkspace} analyticProject={analyticProject}/></Suspense>;
+  const planningProject = useStablePlanningProject(props.project);
+  const onRegisterScheduleExtension = useCallback(() => {
+    if (independentWorkspace) onProjectChange(registerScheduleExtensionProposal(currentProject.current, independentWorkspace.actor));
+  }, [independentWorkspace, onProjectChange]);
+  if (props.independentWorkspace) return <Suspense fallback={<p>Carregando Medição…</p>}><StableIndependentMeasurement {...props.independentWorkspace} analyticProject={analyticProject} planningProject={planningProject}
+    onRegisterScheduleExtension={onRegisterScheduleExtension}/></Suspense>;
   return <CloudMeasurement key={props.project.id} {...props}/>;
 }
 
 /** Activation is recorded in the cloud, never inferred from a browser draft. */
 function CloudMeasurement(props: MeasurementProps) {
+  const currentProject = useRef(props.project);
+  currentProject.current = props.project;
+  const { onProjectChange } = props;
   const { user } = useAuth();
   const { membership } = useOrganization();
   const [verified, setVerified] = useState<{ version: number; enabled: boolean } | null>(null), [failure, setFailure] = useState(''), [retry, setRetry] = useState(0);
@@ -90,6 +113,9 @@ function CloudMeasurement(props: MeasurementProps) {
     budgetItems: props.project.budgetItems,
     analyticCompositions: props.project.analyticCompositions,
   }), [props.project.budgetItems, props.project.analyticCompositions]);
+  const planningProject = useStablePlanningProject(props.project);
+  const onRegisterScheduleExtension = useCallback(() => onProjectChange(registerScheduleExtensionProposal(currentProject.current, actor)),
+    [actor, onProjectChange]);
   useEffect(() => {
     // Index confirmed this same project during boot. Repeating the check here
     // adds a serial network roundtrip before the sheet can even start loading.
@@ -113,7 +139,8 @@ function CloudMeasurement(props: MeasurementProps) {
   }, [props.project.id, props.independentConfirmed, retry]);
   if (failure) return <div role="alert" className="rounded border p-4 text-sm">{failure} <button onClick={() => setRetry(n => n + 1)} className="underline">Tentar novamente</button></div>;
   if (enabled === null || !repository) return <p className="p-6">Conferindo a Medição na nuvem…</p>;
-  return enabled ? <Suspense fallback={<p>Carregando Medição…</p>}><StableIndependentMeasurement repository={repository} actor={actor} analyticProject={analyticProject} approvedAdditives={props.project.additives}/></Suspense> : <LegacyMeasurement {...props}/>;
+  return enabled ? <Suspense fallback={<p>Carregando Medição…</p>}><StableIndependentMeasurement repository={repository} actor={actor} analyticProject={analyticProject} planningProject={planningProject} approvedAdditives={props.project.additives}
+    onRegisterScheduleExtension={onRegisterScheduleExtension}/></Suspense> : <LegacyMeasurement {...props}/>;
 }
 
 function LegacyMeasurement({ project, onProjectChange, undoButton, onOpenDailyReport }: MeasurementProps) {

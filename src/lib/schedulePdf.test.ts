@@ -68,6 +68,20 @@ describe('PDF do cronograma oficial', () => {
     expect(buildSchedulePdfData({ ...input, measurementValues }).months).toEqual(['2026-09', '2026-10', '2026-12', '2027-01']);
   });
 
+  it('oculta competências futuras sem valor e detalha duas medições em dezembro', async () => {
+    const input = inputForPdf();
+    const measurementValues = { ...input.measurementValues, '2026-12': 300, '2027-06': 0 };
+    const measurementPeriodValues = { '2026-12': [
+      { number: 4, value: 200, draft: true }, { number: 5, value: 100, draft: true },
+    ] };
+    expect(buildSchedulePdfData({ ...input, measurementValues }).months).toEqual(['2026-09', '2026-10', '2026-12', '2027-01']);
+    const doc = await buildSchedulePdfDocument({ ...input, measurementValues, measurementPeriodValues });
+    const [content] = pageContents(doc);
+    expect(content).toContain('4ª: 200,00*');
+    expect(content).toContain('5ª: 100,00*');
+    expect(content).not.toContain('junho');
+  });
+
   it('coloca todos os meses com dados na mesma página A4 e encurta somente a descrição impressa', async () => {
     const input = inputForPdf();
     const partial = input.monthlyRows.get(task.id)!;

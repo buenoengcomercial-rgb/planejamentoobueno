@@ -34,10 +34,10 @@ export function stripMeasuredSchedule(before: Project, edited: Project, lockedId
   return replaceProjectTasksById({ ...edited, phases }, restored);
 }
 
-export function measurementReferenceDate(competence: string, calendar: Pick<NonNullable<Project['scheduleCalendar']>, 'uf' | 'municipio'>): string | undefined {
+export function measurementReferenceDate(competence: string, calendar: Pick<NonNullable<Project['scheduleCalendar']>, 'uf' | 'municipio'>, periodStart?: string): string | undefined {
   const month = executionMonth(competence);
   if (!month) return undefined;
-  const date = parseScheduleDate(`${month}-05`);
+  const date = parseScheduleDate(periodStart && periodStart > `${month}-05` ? periodStart : `${month}-05`);
   while (!isDiaUtil(date, calendar.uf, calendar.municipio, false)) date.setDate(date.getDate() + 1);
   return scheduleDateISO(date);
 }
@@ -71,15 +71,17 @@ export function includeMeasuredSchedule(project: Project, workspace?: Measuremen
     return Math.max(0.125, days);
   };
   for (const period of workspace.periods) {
-    if (period.number >= 3) fallback.set(period.number, measurementReferenceDate(period.endDate, cal));
+    if (period.number >= 3) fallback.set(period.number, measurementReferenceDate(period.endDate, cal, period.startDate));
     for (const line of monthlyLines(workspace, period.id)) {
-      if (line.qty <= 0) continue;
+      const rows = entries.get(`${period.id}:${line.service.id}`)?.rows ?? [];
+      const observedQty = period.status === 'approved' || period.status === 'in_review' ? line.qty
+        : rows.filter(row => row.origin?.kind !== 'fiscal_proposal').reduce((sum, row) => sum + detailPartial(row), 0);
+      if (observedQty <= 0) continue;
       const id = [line.service.sourceTaskId, addedServices.get(line.service.id), line.service.id]
         .find(candidate => candidate && byId.has(candidate));
       if (!id) continue;
       serviceByTask.set(id, line.service);
-      const rows = entries.get(`${period.id}:${line.service.id}`)?.rows ?? [];
-      const detailed = rows.filter(r => detailPartial(r) > 0);
+      const detailed = rows.filter(r => r.origin?.kind !== 'fiscal_proposal' && detailPartial(r) > 0);
       const saved = byId.get(id)?.operationalReschedule?.executionRevision?.references.find(r => r.number === period.number && !r.precise);
       const preferred = saved?.start ?? (period.number === 1 ? '2026-09-15' : '2026-10-15');
       const legacyDate = preferred >= period.startDate && preferred <= period.endDate ? preferred : period.startDate;
@@ -89,12 +91,12 @@ export function includeMeasuredSchedule(project: Project, workspace?: Measuremen
       for (const row of detailed) if (row.origin?.kind === 'daily' && row.origin.date >= period.startDate && row.origin.date <= period.endDate) dated.set(row.origin.date, (dated.get(row.origin.date) ?? 0) + detailPartial(row));
       let datedTotal = [...dated.values()].reduce((a,b)=>a+b,0);
       // A boletim congelado prevalece se as linhas atuais divergirem da evidência.
-      if (datedTotal > line.qty + 1e-8) {
+      if (datedTotal > observedQty + 1e-8) {
         dated.clear();
         datedTotal = 0;
       }
       const windows: MeasuredScheduleReference[] = [...dated].sort(([a],[b])=>a.localeCompare(b)).map(([date,qty])=>({start:date,end:date,qty,number:period.number,precise:true}));
-      if (line.qty - datedTotal > 1e-8) windows.push({start:reference,end:reference,qty:line.qty-datedTotal,number:period.number,precise:false});
+      if (observedQty - datedTotal > 1e-8) windows.push({start:reference,end:reference,qty:observedQty-datedTotal,number:period.number,precise:false});
       evidence.set(id, [...(evidence.get(id) ?? []), ...windows]);
     }
   }

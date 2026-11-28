@@ -8,7 +8,7 @@ import { addMeasuredPeriod, captureMeasurement, deleteMeasuredRow, editMeasuredR
 import { MeasurementCommitRejectedError, type MeasurementRepository, type WorkspaceDraft } from '@/lib/measurementWorkspaceStore';
 import type { IncorporationBackup } from '@/lib/measurementIncorporation';
 import { prepareIncorporation, incorporateApprovedAdditive, additiveIncorporationPeriodBlock, pendingAdditiveIncorporationCount } from '@/lib/measurementIncorporation';
-import type { Additive } from '@/types/project';
+import type { Additive, Project } from '@/types/project';
 import { resolveAnalyticComposition, type AnalyticProject } from '@/lib/analyticLinks';
 import { detailTotal, isBlankDetailRow } from '@/lib/productionQuantityDetails';
 import { AnalyticView, type MeasurementDetailSelection } from './MeasurementDetailFooter';
@@ -27,6 +27,8 @@ import { measurementChapterOverrides, measurementPresentation } from './measurem
 import { withMeasurementAdditiveReferences } from '@/lib/measurementAdditiveReferences';
 import { measurementStatusLabels as states } from '@/lib/measurementWorkspace';
 import { nextMeasurementPeriod } from '@/lib/measurementPeriodSequence';
+import { splitDecemberMeasurement } from '@/lib/measurementFiscalSplit';
+import { applyFiscalDistribution, proposeFiscalDistribution, type FiscalDistribution } from '@/lib/measurementFiscalDistribution';
 import { fiscalReviewIssuesForWorkspace } from '@/lib/measurementFiscalReview';
 import { collapsedMeasurementGroups, rememberCollapsedMeasurementGroups, rememberMeasurement, selectedMeasurement } from '@/lib/measurementSelection';
 import MeasurementLifecycleDialog, { type LifecycleSelection } from './MeasurementLifecycleDialog';
@@ -76,7 +78,7 @@ function confirmedRowDraft(workspace: Workspace, draft: WorkspaceDraft): boolean
 
 /** Real workspace UI, with an explicitly injected persistence boundary. No Project setter. */
 export interface MeasurementForecast { number: number; startDate: string; endDate: string; value: number }
-export interface MeasurementWorkspaceProps { repository: MeasurementRepository; actor: MeasurementActor; incorporationBackup?: IncorporationBackup; approvedAdditives?: Additive[]; analyticProject?: AnalyticProject; forecastByPeriod?: MeasurementForecast[] }
+export interface MeasurementWorkspaceProps { repository: MeasurementRepository; actor: MeasurementActor; incorporationBackup?: IncorporationBackup; approvedAdditives?: Additive[]; analyticProject?: AnalyticProject; planningProject?: Project; onRegisterScheduleExtension?: () => void; forecastByPeriod?: MeasurementForecast[] }
 async function confirmedCommitResponse(repository: MeasurementRepository, candidate: Workspace, saved: Workspace): Promise<boolean> {
   if (saved.projectId !== candidate.projectId || saved.revision < candidate.revision) return false;
   if (saved.revision === candidate.revision) return true;
@@ -233,7 +235,7 @@ function coalesceTaskEdits(base: Workspace, edits: DetailEdit[], actor: Measurem
 }
 const NO_APPROVED_ADDITIVES: Additive[] = [];
 
-export default function MeasurementWorkspace({ repository, actor, incorporationBackup, approvedAdditives = NO_APPROVED_ADDITIVES, analyticProject, forecastByPeriod = [] }: MeasurementWorkspaceProps) {
+export default function MeasurementWorkspace({ repository, actor, incorporationBackup, approvedAdditives = NO_APPROVED_ADDITIVES, analyticProject, planningProject, onRegisterScheduleExtension, forecastByPeriod = [] }: MeasurementWorkspaceProps) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null), current = useRef<Workspace | null>(null);
   const [active, setActive] = useState(''), [expanded, setExpanded] = useState<MeasurementDetailSelection | null>(null);
   const [saving, setSaving] = useState(false), busy = useRef(false);
@@ -253,6 +255,8 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
   const [destination, setDestination] = useState<Destination | null>(null), destinationRef = useRef<Destination | null>(null);
   const [clipboard, setClipboard] = useState<MeasurementClipboard | null>(null);
   const [periodOpen, setPeriodOpen] = useState(false), [fiscalOpen, setFiscalOpen] = useState(false);
+  const [fiscalSplitOpen, setFiscalSplitOpen] = useState(false);
+  const [distribution, setDistribution] = useState<FiscalDistribution | null>(null);
   const [targetPeriodNumber, setTargetPeriodNumber] = useState<number | null>(null);
   const [incorporationId, setIncorporationId] = useState<string | null>(null);
   const [lifecycle, setLifecycle] = useState<LifecycleSelection | null>(null);
@@ -1667,6 +1671,19 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
       }}>{workspace.periods.map(p => <option key={p.id} value={p.id}>{p.number}ª medição</option>)}</select>
         <span className="text-xs text-muted-foreground">{period && `${fmtDateBR(period.startDate)} a ${fmtDateBR(period.endDate)}`}</span><span className="rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[10px]">{period && states[period.status]}</span>
         <button className={button} disabled={!actor.canEdit || !!commandInFlight} onClick={() => setPeriodOpen(true)}><Plus className="h-3.5 w-3.5"/>Nova medição</button>
+        {workspace.periods.length === 10 && workspace.periods.some(p => p.number === 4 && p.endDate === '2026-12-28') &&
+          <button className={button} disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed}
+            onClick={() => { setError(''); setFiscalSplitOpen(true); }}>Ajustar fechamento fiscal</button>}
+        {planningProject && workspace.periods.length === 11 &&
+          <button className={button} disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed}
+            onClick={() => { try { setError(''); setDistribution(proposeFiscalDistribution(current.current!, planningProject)); }
+              catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } }}>Distribuir saldos propostos</button>}
+        {onRegisterScheduleExtension && planningProject?.endDate !== '2027-06-26' &&
+          <button className={button} disabled={!actor.canEdit || localPending || !!commandInFlight}
+            onClick={() => { try { onRegisterScheduleExtension(); setError(''); }
+              catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } }}>Registrar prazo proposto: 26/06/2027</button>}
+        {planningProject?.scheduleExtensionProposal?.status === 'requested' &&
+          <span className="text-xs text-amber-800">Dilação solicitada: 120 dias · término operacional proposto em 26/06/2027</span>}
         <button className={button} disabled={!actor.canEdit || !!deletionBlock || !!commandInFlight} title={deletionBlock ?? 'Excluir a última medição'} onClick={() => { setError(''); setLifecycle({ kind: 'delete', id: active }); }}>Excluir medição</button>
         {lastDeleted && <button className={button} disabled={!actor.canEdit || !!commandInFlight} onClick={() => { setError(''); setLifecycle({ kind: 'restore', id: lastDeleted.id }); }}>Restaurar medição excluída</button>}
 
@@ -1891,6 +1908,23 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
       {error && <p role="alert" className="text-red-700">{error}</p>}
     </DialogContent></Dialog>
      <Dialog open={periodOpen} onOpenChange={setPeriodOpen}><DialogContent><DialogTitle>Nova medição</DialogTitle><DialogDescription>O próximo período começa no dia seguinte ao encerramento anterior e inclui 30 dias corridos.</DialogDescription>{nextPeriod ? <div className="rounded border bg-slate-50 p-3 text-sm"><strong>{nextPeriod.number}ª medição</strong><p>{fmtDateBR(nextPeriod.startDate)} a {fmtDateBR(nextPeriod.endDate)}</p></div> : <p>Configure a primeira medição antes de criar a próxima.</p>}<div className="flex justify-end gap-2"><button className={button} onClick={() => setPeriodOpen(false)}>{commandInFlight ? 'Fechar janela (gravação continua)' : 'Cancelar'}</button><button className={button} disabled={!actor.canEdit || !nextPeriod || !!commandInFlight} onClick={() => queueCommand('period:create', w => addMeasuredPeriod(w, actor), () => { setPeriodOpen(false); selectPeriod(current.current!.periods.at(-1)!.id); setExpanded(null); })}>Criar medição</button></div>{error && <p role="alert" className="text-red-700">{error}</p>}</DialogContent></Dialog>
+     <Dialog open={fiscalSplitOpen} onOpenChange={setFiscalSplitOpen}><DialogContent><DialogTitle>Fechamento fiscal de dezembro</DialogTitle>
+       <DialogDescription>4ª medição: 29/11 a 14/12/2026. Nova 5ª: 15 a 28/12/2026. As atuais 5ª a 10ª serão renumeradas como 6ª a 11ª, mantendo datas, lançamentos e vínculos. A 11ª termina em 26/06/2027.</DialogDescription>
+       <div className="flex justify-end gap-2"><button className={button} onClick={() => setFiscalSplitOpen(false)}>Cancelar</button>
+         <button className={button} disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed}
+           onClick={() => queueCommand('period:fiscal-split', w => splitDecemberMeasurement(w, actor, undefined, undefined, planningProject ?? undefined), () => setFiscalSplitOpen(false))}>Confirmar ajuste</button></div>
+       {error && <p role="alert" className="text-red-700">{error}</p>}
+     </DialogContent></Dialog>
+     <Dialog open={!!distribution} onOpenChange={open => { if (!open) setDistribution(null); }}><DialogContent className="max-w-3xl"><DialogTitle>Distribuição dos saldos por medição</DialogTitle>
+       <DialogDescription>Metas por item: 10% do saldo após a 3ª medição na 4ª e na 5ª; restante da infraestrutura e demais serviços nas 6ª–8ª. O saldo de sinalização e extintores vai para a 11ª. Estes lançamentos permanecem em rascunho e exigem conferência da execução antes do envio fiscal.</DialogDescription>
+       {distribution && <><p className="text-sm">{distribution.rows.length} itens · {distribution.changes} parcelas a ajustar.</p>
+         <div className="max-h-64 overflow-auto text-xs"><table className="w-full"><thead><tr><th className="text-left">EAP</th><th className="text-left">Prédio</th><th className="text-right">Saldo</th><th className="text-right">4ª</th><th className="text-right">5ª</th><th className="text-right">6ª</th><th className="text-right">7ª</th><th className="text-right">8ª</th><th className="text-right">11ª</th></tr></thead><tbody>{distribution.rows.map(row => <tr key={row.serviceId} className="border-t"><td>{row.item}</td><td>{row.building}</td><td className="text-right">{row.baseBalance}</td>{[4,5,6,7,8,11].map(number => <td key={number} className="text-right">{row.targets[number] || '—'}</td>)}</tr>)}</tbody></table></div>
+         {!!distribution.warnings.length && <div role="alert" className="max-h-28 overflow-auto rounded border border-amber-300 bg-amber-50 p-2 text-xs">{distribution.warnings.map(warning => <p key={warning}>{warning}</p>)}</div>}
+         <div className="flex justify-end gap-2"><button className={button} onClick={() => setDistribution(null)}>Cancelar</button>
+           <button className={button} disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed || !distribution.changes}
+             onClick={() => queueCommand('period:distribution', w => applyFiscalDistribution(w, actor, planningProject!, distribution), () => setDistribution(null))}>Confirmar distribuição nas minutas</button></div></>}
+       {error && <p role="alert" className="text-red-700">{error}</p>}
+     </DialogContent></Dialog>
 
   </main>;
 }
