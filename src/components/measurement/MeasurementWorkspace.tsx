@@ -1388,6 +1388,32 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
     finally { recoveryAction.current = false; }
   };
   retryPendingSaveRef.current = retryPendingSave;
+  const archiveUnconfirmedFiscalProposal = async () => {
+    if (busy.current || recoveryAction.current || !repository.storedPendingSaves || !repository.archivePending) return;
+    recoveryAction.current = true;
+    try {
+      const pending = (await repository.storedPendingSaves()).filter(value => !value.archivedAt);
+      if (pending.length !== 1 || !('candidate' in pending[0])
+        || pending[0].candidate.audit.at(-1)?.action !== 'Distribuir saldo fiscal proposto')
+        throw Error('Há outras alterações locais. Confira-as antes de arquivar a proposta fiscal.');
+      const attempt = pending[0];
+      const operationId = attempt.candidate.audit.at(-1)?.id;
+      if (!operationId) throw Error('A proposta fiscal pendente não tem identificador verificável.');
+      const latest = await (repository.loadForRetry?.() ?? repository.load());
+      if (!latest || repository.loadedOffline?.() || latest.revision !== attempt.baseRevision
+        || await repository.remoteRevision?.() !== latest.revision)
+        throw Error('Não foi possível confirmar a revisão da Medição no Cloud. A proposta permanece preservada.');
+      if (await repository.confirmedOperation?.(operationId, attempt.candidate.revision))
+        throw Error('A proposta já foi confirmada na nuvem. Recarregue a Medição antes de continuar.');
+      await repository.archivePending(operationId);
+      detailQueue.current = []; detailPreview.current = null;
+      uncertainCommit.current = null; uncertainAfter.current = null;
+      if (uncertainCommand.current) { finishCommand(uncertainCommand.current.key); uncertainCommand.current = null; }
+      adopt(latest); setRecovery(false); setError(''); setStatus('Confirmado');
+      setConfirmedAt(new Date().toISOString());
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { recoveryAction.current = false; }
+  };
   useEffect(() => {
     if (!recovery || loading || automaticRecoveryAttempted.current || repository.loadedOffline?.()) return;
     automaticRecoveryAttempted.current = true;
@@ -1619,6 +1645,9 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
         : cachedBase ? 'cached' as const : undefined
     : undefined;
   const cloudReadFailure = readState?.error?.message || realtime.failure;
+  const recoverableFiscalProposal = recovery && repository.savedLabel === 'Salvo na nuvem'
+    && (uncertainCommit.current?.audit.at(-1)?.action === 'Distribuir saldo fiscal proposto'
+      || detailQueue.current.some(item => item.candidate?.audit.at(-1)?.action === 'Distribuir saldo fiscal proposto'));
   const pendingAdditives = approvedAdditives
     .filter(additive => isContractedAdditive(additive) && !additive.editUnlocked)
     .map(additive => ({ additive, count: pendingAdditiveIncorporationCount(workspace, additive) }))
@@ -1665,7 +1694,7 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
     <section className="rounded border border-border bg-card p-2">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"><strong>{workspace.projectName}</strong><div className="flex flex-wrap items-center gap-4"><span>Valor desta medição: <strong data-testid="monthly-value">{period ? fmtBRL(allTotals.period) : '—'}</strong></span><div className="flex flex-col items-end">{repository.savedLabel === 'Salvo na nuvem'
         ? <div role="status"><SaveStatusIndicator status={cloudStatus} cloudReadStatus={cloudReadStatus} confirmedAt={confirmedAt} lastCheckedAt={realtime.lastCheckedAt} projectId={workspace.projectId} live={online && !readFailed && !cachedBase && realtime.connected}/>{online && (readFailed || cachedBase) && !saving && <div className="mt-1 text-[10px] text-amber-800">{cachedBase && <span>Cópia local preservada. </span>}{cloudReadFailure && <span>{cloudReadFailure} </span>}<button disabled={recovery || realtime.checking || !!bufferedDetail.current || detailQueue.current.length > 0 || writingDrafts.current > 0} className="underline disabled:opacity-50" onClick={() => realtime.available ? realtime.retry() : (setLoading(true), setLoadAttempt(attempt => attempt + 1))}>Tentar consultar novamente</button></div>}</div>
-        : <span role="status" className={recovery || saving || status !== 'Confirmado' ? 'text-amber-700' : 'text-emerald-700'}>{status === 'Confirmado' ? 'Salvo neste navegador' : status}</span>}{recovery && <button className="text-[10px] text-amber-800 underline" onClick={() => void retryPendingSave()}>Tentar salvar</button>}</div></div></div>
+        : <span role="status" className={recovery || saving || status !== 'Confirmado' ? 'text-amber-700' : 'text-emerald-700'}>{status === 'Confirmado' ? 'Salvo neste navegador' : status}</span>}{recovery && <button className="text-[10px] text-amber-800 underline" onClick={() => void retryPendingSave()}>Tentar salvar</button>}{recoverableFiscalProposal && <button disabled={saving} className="text-[10px] text-amber-800 underline disabled:opacity-50" onClick={() => void archiveUnconfirmedFiscalProposal()}>Arquivar proposta fiscal não confirmada</button>}</div></div></div>
       <div className="flex flex-wrap items-center gap-2"><label className="text-[11px] font-semibold uppercase text-muted-foreground" htmlFor="measurement-period">Medições</label><select id="measurement-period" aria-label="Medição selecionada" value={active} className="h-8 rounded-md border border-primary bg-primary px-2.5 text-xs font-medium text-primary-foreground" disabled={!!destination} onChange={e => {
         selectPeriod(e.target.value); setExpanded(null); setError('');
       }}>{workspace.periods.map(p => <option key={p.id} value={p.id}>{p.number}ª medição</option>)}</select>
