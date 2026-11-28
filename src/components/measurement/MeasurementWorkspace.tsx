@@ -1416,6 +1416,12 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
   };
   useEffect(() => {
     if (!recovery || loading || automaticRecoveryAttempted.current || repository.loadedOffline?.()) return;
+    // A fiscal distribution may be an unconfirmed, very large cloud operation.
+    // Keep its receipt/revision review available instead of immediately
+    // resending it and hiding the archive action behind another long save.
+    if (repository.savedLabel === 'Salvo na nuvem'
+      && (uncertainCommit.current?.audit.at(-1)?.action === 'Distribuir saldo fiscal proposto'
+        || detailQueue.current.some(item => item.candidate?.audit.at(-1)?.action === 'Distribuir saldo fiscal proposto'))) return;
     automaticRecoveryAttempted.current = true;
     const timer = window.setTimeout(() => { void retryPendingSaveRef.current(); }, 500);
     return () => window.clearTimeout(timer);
