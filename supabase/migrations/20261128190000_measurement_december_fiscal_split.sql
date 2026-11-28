@@ -1,6 +1,6 @@
 -- One audited exceptional fiscal split. Existing period IDs, quantities and
 -- fiscal evidence remain attached to their original periods.
-CREATE FUNCTION public.validate_measurement_december_split(old jsonb, candidate jsonb)
+CREATE OR REPLACE FUNCTION public.validate_measurement_december_split(old jsonb, candidate jsonb)
 RETURNS void LANGUAGE plpgsql SET search_path='' AS $$
 DECLARE p jsonb; found_period jsonb; inserted jsonb; expected_periods jsonb:='[]'::jsonb;
   prior_end date; validation_base jsonb;
