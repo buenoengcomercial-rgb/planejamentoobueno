@@ -139,6 +139,10 @@ describe('apontamentos da Fiscalização', () => {
     }));
     const view = render(<FiscalNotes projectId="project-1" date="2026-11-26" canWrite />);
     const caption = await screen.findByDisplayValue('Foto salva');
+    await waitFor(() => expect(screen.getByRole('img', { name: 'Foto salva' })).toHaveAttribute('src', 'https://example.test/project-1/fiscal-1/foto.jpg'));
+    fireEvent.click(screen.getByRole('img', { name: 'Foto salva' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.change(caption, { target: { value: 'Legenda revisada' } }); fireEvent.blur(caption);
     await waitFor(() => expect(mocks.write).toHaveBeenCalledOnce());
     view.unmount();

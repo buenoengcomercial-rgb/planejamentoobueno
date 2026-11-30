@@ -9,8 +9,9 @@ import type { DailyReportAttachment } from '@/types/project';
 import { GENERAL_TASK_VALUE } from '@/components/dailyReport/dailyReportFormat';
 import { usePhotoSrc } from '@/lib/photoUrl';
 
-function PhotoThumb({ att }: { att: DailyReportAttachment }) {
-  const src = usePhotoSrc(att);
+function PhotoThumb({ att, resolvedUrl }: { att: DailyReportAttachment; resolvedUrl?: string }) {
+  const defaultSrc = usePhotoSrc(resolvedUrl ? null : att);
+  const src = resolvedUrl ?? defaultSrc;
   if (!src) {
     return (
       <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">Sem preview</div>
@@ -49,6 +50,7 @@ export interface PhotoTaskOption {
 }
 
 interface DailyReportPhotosCardProps {
+  photoUrls?: Record<string, string>;
   title?: string;
   inputLabel?: string;
   photos: DailyReportAttachment[];
@@ -73,6 +75,7 @@ interface DailyReportPhotosCardProps {
 
 export function DailyReportPhotosCard({
   title = 'Fotos da Obra',
+  photoUrls,
   inputLabel,
   photos,
   visiblePhotos,
@@ -214,7 +217,7 @@ export function DailyReportPhotosCard({
               return (
                 <div key={p.id} className="border border-border rounded-md overflow-hidden bg-card group">
                   <div className="relative aspect-[4/3] bg-muted cursor-pointer" onClick={() => setLightbox(p)}>
-                    <PhotoThumb att={p} />
+                    <PhotoThumb att={p} resolvedUrl={photoUrls?.[p.id]} />
 
                     <button
                       type="button"

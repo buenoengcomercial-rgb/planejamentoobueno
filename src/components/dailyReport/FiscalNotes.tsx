@@ -197,14 +197,14 @@ function FiscalNotesForDay({ projectId, date, canWrite }: Props) {
         <p role="status" className="text-xs text-muted-foreground">{busy ? 'Salvando…' : saved ? 'Salvo' : 'Salvamento automático ao sair do campo.'}</p>
       </div>}
       {canWrite && <DailyReportPhotosCard title="Fotos da fiscalização" inputLabel="da fiscalização"
-        photos={ownPhotos} visiblePhotos={ownPhotos} photosByTask={new Map([[GENERAL_TASK_VALUE, ownPhotos.length]])}
+        photoUrls={urls} photos={ownPhotos} visiblePhotos={ownPhotos} photosByTask={new Map([[GENERAL_TASK_VALUE, ownPhotos.length]])}
         photoTaskOptions={[]} pendingTaskId={GENERAL_TASK_VALUE} setPendingTaskId={() => {}} photoFilter="all" setPhotoFilter={() => {}}
         uploadingCount={busy ? 1 : 0} cameraCaptureState={cameraCaptureState} cameraLocationError={cameraLocationError}
         fileInputRef={galleryInputRef} handleFiles={files => void upload(files, 'gallery')}
         handleCameraFiles={files => void upload(files, 'camera')} prepareCameraCapture={onReady => void prepareCameraCapture(onReady)}
         updatePhoto={(path, patch) => { if (patch.caption !== undefined) saveCaption(path, patch.caption); }}
         setLightbox={setLightbox} setConfirmDelete={setConfirmDelete} />}
-      <DailyReportPhotoLightbox lightbox={lightbox} setLightbox={setLightbox} />
+      <DailyReportPhotoLightbox photoUrl={lightbox ? urls[lightbox.id] : undefined} lightbox={lightbox} setLightbox={setLightbox} />
       <DailyReportPhotoDeleteDialog confirmDelete={confirmDelete} setConfirmDelete={setConfirmDelete} removePhoto={photo => {
         void save(current => ({ note: current?.note ?? '', photos: (current?.photos ?? []).filter(item => item.path !== photo.id) })).then(async confirmed => {
           if (confirmed) {
