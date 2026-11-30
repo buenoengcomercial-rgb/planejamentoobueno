@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useOrganization } from '@/hooks/useOrganization';
 import { FiscalNotes } from '@/components/dailyReport/FiscalNotes';
+import AppSidebar from '@/components/AppSidebar';
+import { ModulePageHeader } from '@/components/ModulePageHeader';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
+import { Menu, X } from 'lucide-react';
 import { formatBR, WEATHER_LABEL_MAP, WORK_OPTIONS, todayISO } from '@/components/dailyReport/dailyReportFormat';
 import { usePhotoSrc } from '@/lib/photoUrl';
 import type { DailyReport, DailyReportAttachment } from '@/types/project';
@@ -26,14 +28,29 @@ function WorkPhoto({ photo }: { photo: DailyReportAttachment }) {
 export default function FiscalDiary() {
   const { user, signOut } = useAuth();
   const { membership } = useOrganization();
-  const { routeProjectId } = useParams();
+  const { routeProjectId, routeView } = useParams();
   const navigate = useNavigate();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [date, setDate] = useState(todayISO);
   const [payload, setPayload] = useState<Payload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const projectId = projects.find(project => project.id === routeProjectId)?.id ?? projects[0]?.id;
+  const selectedProject = projects.find(project => project.id === routeProjectId) ?? projects[0];
+  const projectId = selectedProject?.id;
+  const sidebarProjects = useMemo(() => projects.map(project => ({
+    id: project.id,
+    name: project.name,
+    createdAt: project.updated_at,
+    updatedAt: project.updated_at,
+  })), [projects]);
+
+  useEffect(() => {
+    if (projectId && (routeProjectId !== projectId || routeView !== 'diario')) {
+      navigate(`/obras/${projectId}/diario`, { replace: true });
+    }
+  }, [navigate, projectId, routeProjectId, routeView]);
 
   useEffect(() => {
     let active = true;
@@ -69,26 +86,34 @@ export default function FiscalDiary() {
   const equipment = Array.isArray(report?.equipment) ? report.equipment : [];
   const workLabel = WORK_OPTIONS.find(option => option.value === report?.workCondition)?.label;
 
-  return <div className="min-h-dvh bg-muted/20">
-    <header className="border-b bg-background px-4 py-3">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
-        <div><p className="text-xs text-muted-foreground">ObraPlanner</p><h1 className="text-lg font-semibold">Diário de Obra · Fiscalização</h1></div>
-        <Button variant="outline" onClick={() => void signOut()}>Sair</Button>
-      </div>
-    </header>
-    <main className="mx-auto max-w-6xl space-y-4 p-4">
-      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
-        <label className="space-y-1 text-sm font-medium">Obra
-          <select aria-label="Obra" className="block h-10 w-full rounded border bg-background px-3" value={projectId ?? ''}
-            onChange={event => navigate(`/obras/${event.target.value}/diario`)}>
-            {projects.map(project => <option value={project.id} key={project.id}>{project.name}</option>)}
-          </select>
-        </label>
-        <label className="space-y-1 text-sm font-medium">Data do Diário
+  return <div className="flex min-h-screen bg-background">
+    <button type="button" onClick={() => setSidebarOpen(open => !open)}
+      aria-label={sidebarOpen ? 'Fechar menu' : 'Abrir menu'}
+      className="fixed left-4 top-4 z-50 flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-card shadow-md lg:hidden">
+      {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+    </button>
+    {sidebarOpen && <div className="fixed inset-0 z-30 bg-foreground/20 lg:hidden" onClick={() => setSidebarOpen(false)} />}
+    <div className={`fixed z-40 transition-transform lg:sticky lg:top-0 lg:h-svh lg:self-start lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <AppSidebar currentView="dailyReport" onViewChange={() => setSidebarOpen(false)}
+        projectName={selectedProject?.name ?? 'Obra'} collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed(collapsed => !collapsed)}
+        onSwitchProject={id => { setSidebarOpen(false); navigate(`/obras/${id}/diario`); }}
+        onCreateProject={() => undefined} onRenameProject={() => false}
+        onDuplicateProject={() => undefined} onDeleteProject={() => false}
+        activeProjectId={projectId ?? ''}
+        projectsList={sidebarProjects}
+        userEmail={user.email ?? undefined} onLogout={() => void signOut().then(() => navigate('/auth', { replace: true }))}
+        orgName={membership.organization.name} roleLabel="Fiscalização"
+        allowedViews={['dailyReport']} canManageProjects={false} />
+    </div>
+    <main className="relative min-h-screen min-w-0 flex-1 overflow-x-clip overflow-y-auto pt-14 lg:pt-0">
+      <div className="mx-auto w-full max-w-[1600px] space-y-4 p-4 sm:p-6">
+      <ModulePageHeader title="Diário de Obra" eyebrow={<span className="text-xs font-medium text-primary">Fiscalização</span>}
+        description={selectedProject?.name ?? 'Selecione uma obra'}
+        actions={<label className="space-y-1 text-sm font-medium">Data do Diário
           <input aria-label="Data do Diário" className="block h-10 rounded border bg-background px-3" type="date" value={date}
             onChange={event => setDate(event.target.value)} />
-        </label>
-      </div>
+        </label>} />
       {loading && <p role="status">Carregando Diário...</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!loading && !error && !projectId && <p>Nenhuma obra disponível para fiscalização.</p>}
@@ -123,6 +148,7 @@ export default function FiscalDiary() {
           <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{photos.map(photo => <WorkPhoto key={photo.id} photo={photo} />)}</CardContent>
         </Card>
       </>}
+      </div>
     </main>
   </div>;
 }
