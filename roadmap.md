@@ -1,5 +1,7 @@
 # Proteção dos dados e desempenho
 
+- [x] Corrigir o retorno de Usuários com e sem histórico interno; ambos verificados em sessão autenticada, sem alterar dados. Acesso restrito coberto por teste; retorno da página 404 conferido no código.
+
 - [x] Estabilizar o contexto de autenticação contra divergência durante atualização de módulos; testes de sessão e regressão passaram, Medição autenticada abriu sem o erro e sem editar dados.
 
 - [x] Separar os botões PDF do dia e PDF da medição do aviso de salvamento; ambos acessíveis no Diário autenticado.
