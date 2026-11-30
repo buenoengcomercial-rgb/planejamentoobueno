@@ -3,12 +3,14 @@ import type { DailyReportAttachment } from '@/types/project';
 import { usePhotoSrc } from '@/lib/photoUrl';
 
 interface DailyReportPhotoLightboxProps {
+  photoUrl?: string;
   lightbox: DailyReportAttachment | null;
   setLightbox: (p: DailyReportAttachment | null) => void;
 }
 
-export function DailyReportPhotoLightbox({ lightbox, setLightbox }: DailyReportPhotoLightboxProps) {
-  const src = usePhotoSrc(lightbox);
+export function DailyReportPhotoLightbox({ lightbox, setLightbox, photoUrl }: DailyReportPhotoLightboxProps) {
+  const defaultSrc = usePhotoSrc(photoUrl ? null : lightbox);
+  const src = photoUrl ?? defaultSrc;
   return (
     <Dialog open={!!lightbox} onOpenChange={(o) => !o && setLightbox(null)}>
       <DialogContent className="max-w-4xl p-2">
