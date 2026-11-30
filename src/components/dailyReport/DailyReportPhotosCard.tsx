@@ -26,7 +26,7 @@ function formatPhotoSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 2 })} MB`;
 }
 
-function PhotoStorageInfo({ photo }: { photo: DailyReportAttachment }) {
+export function PhotoStorageInfo({ photo }: { photo: DailyReportAttachment }) {
   if (!photo.originalBytes || !photo.storedBytes) return null;
   const savedBytes = Math.max(0, photo.originalBytes - photo.storedBytes);
   const savedPercent = Math.round((savedBytes / photo.originalBytes) * 100);
@@ -49,6 +49,8 @@ export interface PhotoTaskOption {
 }
 
 interface DailyReportPhotosCardProps {
+  title?: string;
+  inputLabel?: string;
   photos: DailyReportAttachment[];
   visiblePhotos: DailyReportAttachment[];
   photosByTask: Map<string, number>;
@@ -70,6 +72,8 @@ interface DailyReportPhotosCardProps {
 }
 
 export function DailyReportPhotosCard({
+  title = 'Fotos da Obra',
+  inputLabel,
   photos,
   visiblePhotos,
   photosByTask,
@@ -95,7 +99,7 @@ export function DailyReportPhotosCard({
     <Card>
       <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2 flex-wrap">
         <CardTitle className="text-base flex items-center gap-2">
-          <Camera className="w-4 h-4 text-primary" /> Fotos da Obra ({photos.length})
+          <Camera className="w-4 h-4 text-primary" /> {title} ({photos.length})
         </CardTitle>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:flex-wrap">
           <div className="flex w-full flex-col gap-1 sm:w-auto sm:flex-row sm:items-center">
@@ -114,6 +118,7 @@ export function DailyReportPhotosCard({
           </div>
           <input
             ref={cameraInputRef}
+            aria-label={inputLabel ? `Capturar foto ${inputLabel}` : undefined}
             type="file"
             accept="image/*"
             capture="environment"
@@ -127,6 +132,7 @@ export function DailyReportPhotosCard({
           />
           <input
             ref={fileInputRef}
+            aria-label={inputLabel ? `Adicionar fotos ${inputLabel}` : undefined}
             type="file"
             accept="image/*"
             multiple
@@ -222,6 +228,7 @@ export function DailyReportPhotosCard({
                   <div className="p-2 space-y-1.5">
                     <CommitOnBlurInput
                       key={`caption:${p.id}`}
+                      aria-label={inputLabel ? `Legenda da foto ${inputLabel}` : undefined}
                       className="h-8 text-xs"
                       placeholder="Legenda"
                       value={p.caption || ''}
