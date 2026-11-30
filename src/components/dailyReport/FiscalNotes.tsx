@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
-import { CommitOnBlurInput } from '@/components/dailyReport/CommitOnBlurField';
-import { Camera, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { optimizeDailyReportPhoto } from '@/lib/dailyReportPhotoOptimization';
 import { requestCameraPhotoStamp, type DailyReportPhotoStamp } from '@/lib/dailyReportPhotoStamp';
+import { DailyReportPhotoLightbox } from './DailyReportPhotoLightbox';
+import { DailyReportPhotoDeleteDialog } from './DailyReportPhotoDeleteDialog';
+import type { DailyReportAttachment } from '@/types/project';
+import { GENERAL_TASK_VALUE } from './dailyReportFormat';
+import { DailyReportPhotosCard } from '@/components/dailyReport/DailyReportPhotosCard';
 import type { Json } from '@/integrations/supabase/types';
 
 const BUCKET = 'daily-report-fiscal-photos';
-type Photo = { path: string; caption: string };
+type Photo = { path: string; caption: string; originalBytes?: number; storedBytes?: number };
 type Note = { id: string; author_id: string; note: string; photos: Photo[]; updated_at: string };
 
 function parsePhotos(value: Json): Photo[] {
@@ -19,16 +21,24 @@ function parsePhotos(value: Json): Photo[] {
     && typeof item.path === 'string' && typeof item.caption === 'string');
 }
 
-export function FiscalNotes({ projectId, date, canWrite }: { projectId: string; date: string; canWrite: boolean }) {
+type Props = { projectId: string; date: string; canWrite: boolean };
+export function FiscalNotes(props: Props) {
+  return <FiscalNotesForDay key={`${props.projectId}:${props.date}`} {...props} />;
+}
+function FiscalNotesForDay({ projectId, date, canWrite }: Props) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [myId, setMyId] = useState<string>();
   const [draft, setDraft] = useState('');
+  const currentRef = useRef<Note>();
+  const saveQueue = useRef(Promise.resolve(true));
+  const [saved, setSaved] = useState(false);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [cameraCaptureState, setCameraCaptureState] = useState<'idle' | 'locating' | 'ready'>('idle');
   const [cameraLocationError, setCameraLocationError] = useState('');
-  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const [lightbox, setLightbox] = useState<DailyReportAttachment | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<DailyReportAttachment | null>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraLocationRef = useRef<DailyReportPhotoStamp['location']>();
 
@@ -48,7 +58,9 @@ export function FiscalNotes({ projectId, date, canWrite }: { projectId: string; 
       setMyId(userId);
       const rows = (data ?? []).map(row => ({ ...row, photos: parsePhotos(row.photos) }));
       setNotes(rows);
-      setDraft(rows.find(row => row.author_id === userId)?.note ?? '');
+      currentRef.current = rows.find(row => row.author_id === userId);
+      const storedDraft = userId ? localStorage.getItem(`fiscal-note:${userId}:${projectId}:${date}`) : null;
+      setDraft(storedDraft ?? currentRef.current?.note ?? '');
       for (const photo of rows.flatMap(row => row.photos)) {
         const { data: signed } = await supabase.storage.from(BUCKET).createSignedUrl(photo.path, 3600);
         if (active && signed?.signedUrl) setUrls(current => ({ ...current, [photo.path]: signed.signedUrl }));
@@ -57,37 +69,52 @@ export function FiscalNotes({ projectId, date, canWrite }: { projectId: string; 
     return () => { active = false; };
   }, [projectId, date]);
 
-  const save = async (next: { note: string; photos: Photo[] }, manageBusy = true): Promise<boolean> => {
-    if (!myId) return false;
-    if (manageBusy) setBusy(true);
-    setError('');
-    try {
-      const { data, error: saveError } = await supabase.from('daily_report_fiscal_notes')
-        .upsert({ project_id: projectId, report_date: date, author_id: myId, note: next.note, photos: next.photos as unknown as Json },
-          { onConflict: 'project_id,report_date,author_id' })
-        .select('id,author_id,note,photos,updated_at').single();
-      if (saveError) throw saveError;
-      const updated = { ...data, photos: parsePhotos(data.photos) };
-      setNotes(rows => [...rows.filter(row => row.author_id !== myId), updated]);
-      return true;
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível salvar o apontamento.'); return false; }
-    finally { if (manageBusy) setBusy(false); }
+  const save = (patch: (current: Note | undefined) => { note: string; photos: Photo[] }, manageBusy = true): Promise<boolean> => {
+    const run = async () => {
+      if (!myId || !canWrite) return false;
+      if (manageBusy) setBusy(true);
+      setError(''); setSaved(false);
+      try {
+        const current = currentRef.current;
+        const next = patch(current);
+        const table = supabase.from('daily_report_fiscal_notes');
+        // UPDATE only mutable columns: an upsert replaces created_at with its
+        // default and is correctly rejected by the identity-protection trigger.
+        const query = current
+          ? table.update({ note: next.note, photos: next.photos as unknown as Json }).eq('id', current.id)
+          : table.insert({ project_id: projectId, report_date: date, author_id: myId, note: next.note, photos: next.photos as unknown as Json });
+        const { data, error: saveError } = await query.select('id,author_id,note,photos,updated_at').single();
+        if (saveError) throw saveError;
+        const updated = { ...data, photos: parsePhotos(data.photos) };
+        currentRef.current = updated;
+        const draftKey = `fiscal-note:${myId}:${projectId}:${date}`;
+        if (localStorage.getItem(draftKey) === next.note) localStorage.removeItem(draftKey);
+        setNotes(rows => [...rows.filter(row => row.author_id !== myId), updated]);
+        setSaved(true);
+        return true;
+      } catch (cause) {
+        const message = cause && typeof cause === 'object' && 'message' in cause ? String(cause.message) : 'Erro desconhecido';
+        setError(`Não foi possível salvar o apontamento: ${message}`);
+        return false;
+      } finally { if (manageBusy) setBusy(false); }
+    };
+    const pending = saveQueue.current.then(run, run);
+    saveQueue.current = pending;
+    return pending;
   };
 
   const saveNote = () => {
-    const current = notes.find(row => row.author_id === myId);
-    void save({ note: draft, photos: current?.photos ?? [] });
+    if (draft === (currentRef.current?.note ?? '')) return;
+    const text = draft;
+    void save(current => ({ note: text, photos: current?.photos ?? [] }));
   };
 
   const saveCaption = (photoPath: string, caption: string) => {
-    const current = notes.find(row => row.author_id === myId);
-    if (!current || current.photos.find(photo => photo.path === photoPath)?.caption === caption) return;
-    void save({ note: current.note, photos: current.photos.map(photo =>
-      photo.path === photoPath ? { ...photo, caption } : photo) });
+    void save(current => ({ note: current?.note ?? '', photos: (current?.photos ?? []).map(photo =>
+      photo.path === photoPath ? { ...photo, caption } : photo) }));
   };
 
-  const prepareCameraCapture = async () => {
-    if (cameraCaptureState === 'ready') { cameraInputRef.current?.click(); return; }
+  const prepareCameraCapture = async (onReady?: () => void) => {
     if (cameraCaptureState === 'locating') return;
     setCameraCaptureState('locating'); setCameraLocationError(''); cameraLocationRef.current = undefined;
     try {
@@ -95,7 +122,7 @@ export function FiscalNotes({ projectId, date, canWrite }: { projectId: string; 
       if (!stamp.location) throw new Error('Não foi possível obter a localização do aparelho.');
       cameraLocationRef.current = stamp.location;
       setCameraCaptureState('ready');
-      cameraInputRef.current?.click();
+      onReady?.();
     } catch (cause) {
       setCameraLocationError(cause instanceof Error ? cause.message : 'Não foi possível obter a localização do aparelho.');
       setCameraCaptureState('idle');
@@ -122,10 +149,9 @@ export function FiscalNotes({ projectId, date, canWrite }: { projectId: string; 
         const path = `${projectId}/${myId}/${crypto.randomUUID()}.jpg`;
         const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, optimized, { upsert: false, contentType: optimized.type });
         if (uploadError) throw uploadError;
-        added.push({ path, caption: '' });
+        added.push({ path, caption: '', originalBytes: file.size, storedBytes: optimized.size });
       }
-      const current = notes.find(row => row.author_id === myId);
-      const saved = await save({ note: current?.note ?? '', photos: [...(current?.photos ?? []), ...added] }, false);
+      const saved = await save(current => ({ note: current?.note ?? '', photos: [...(current?.photos ?? []), ...added] }), false);
       if (!saved) {
         await supabase.storage.from(BUCKET).remove(added.map(photo => photo.path));
         return;
@@ -146,53 +172,47 @@ export function FiscalNotes({ projectId, date, canWrite }: { projectId: string; 
     finally { setBusy(false); }
   };
 
+  const ownPhotos: DailyReportAttachment[] = (currentRef.current?.photos ?? []).map(photo => ({
+    ...photo, id: photo.path, publicUrl: urls[photo.path], type: 'image',
+  }));
   return <Card>
     <CardHeader><CardTitle className="text-base">Fiscalização</CardTitle></CardHeader>
     <CardContent className="space-y-4">
       {notes.length === 0 && <p className="text-sm text-muted-foreground">Nenhum apontamento da fiscalização nesta data.</p>}
-      {notes.map(row => <div key={row.id} className="rounded-lg border p-3">
+      {notes.filter(row => !canWrite || row.author_id !== myId).map(row => <div key={row.id} className="rounded-lg border p-3">
         <p className="text-xs text-muted-foreground">Apontamento da fiscalização · {new Date(row.updated_at).toLocaleString('pt-BR')}</p>
         {row.note && <p className="mt-2 whitespace-pre-wrap text-sm">{row.note}</p>}
         <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {row.photos.map(photo => <figure key={photo.path} className="overflow-hidden rounded-md border bg-card">
             {urls[photo.path] ? <img src={urls[photo.path]} alt={photo.caption || 'Foto da fiscalização'} loading="lazy" className="aspect-[4/3] w-full object-cover" /> : <div className="aspect-[4/3] bg-muted" />}
             <figcaption className="p-2">
-              {canWrite && row.author_id === myId
-                ? <CommitOnBlurInput aria-label="Legenda da foto da fiscalização" className="h-8 text-xs" placeholder="Legenda" value={photo.caption}
-                    disabled={busy} onCommit={caption => saveCaption(photo.path, caption)} />
-                : <span className="text-xs">{photo.caption || 'Sem legenda'}</span>}
+              <span className="text-xs">{photo.caption || 'Sem legenda'}</span>
             </figcaption>
           </figure>)}
         </div>
       </div>)}
       {canWrite && <div className="space-y-2 border-t pt-4">
         <label htmlFor="fiscal-note" className="text-sm font-medium">Seu apontamento</label>
-        <Textarea id="fiscal-note" value={draft} onChange={event => setDraft(event.target.value)} placeholder="Registre o apontamento da fiscalização..." />
-        <Button type="button" disabled={busy || !myId} onClick={saveNote}>Salvar apontamento</Button>
-        <div className="flex flex-col gap-2 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm font-medium">Fotos da fiscalização</p>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-9" disabled={busy || !myId || cameraCaptureState === 'locating'}
-              onClick={() => void prepareCameraCapture()}>
-              {cameraCaptureState === 'locating' ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Camera className="mr-1 h-3.5 w-3.5" />}
-              {cameraCaptureState === 'locating' ? 'Obtendo localização…' : 'Câmera'}
-            </Button>
-            <Button type="button" size="sm" className="min-h-11 sm:min-h-9" disabled={busy || !myId}
-              onClick={() => galleryInputRef.current?.click()}>
-              <ImageIcon className="mr-1 h-3.5 w-3.5" /> Galeria
-            </Button>
-          </div>
-        </div>
-        <p className={cameraLocationError ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'} aria-live="polite">
-          {cameraLocationError || (cameraCaptureState === 'ready'
-            ? 'Localização atual pronta. Se a câmera não abrir, toque em Câmera novamente.'
-            : 'A localização atual do aparelho é obrigatória para fotos da câmera.')}
-        </p>
-        <input ref={cameraInputRef} aria-label="Capturar foto da fiscalização" type="file" accept="image/*" capture="environment" className="hidden"
-          disabled={busy || !myId} onChange={event => { void upload(event.target.files, 'camera'); event.target.value = ''; }} />
-        <input ref={galleryInputRef} aria-label="Adicionar fotos da fiscalização" type="file" accept="image/*" multiple className="hidden"
-          disabled={busy || !myId} onChange={event => { void upload(event.target.files, 'gallery'); event.target.value = ''; }} />
+        <Textarea id="fiscal-note" value={draft} onChange={event => { setDraft(event.target.value); setSaved(false); if (myId) localStorage.setItem(`fiscal-note:${myId}:${projectId}:${date}`, event.target.value); }} onBlur={saveNote} placeholder="Registre o apontamento da fiscalização..." />
+        <p role="status" className="text-xs text-muted-foreground">{busy ? 'Salvando…' : saved ? 'Salvo' : 'Salvamento automático ao sair do campo.'}</p>
       </div>}
+      {canWrite && <DailyReportPhotosCard title="Fotos da fiscalização" inputLabel="da fiscalização"
+        photos={ownPhotos} visiblePhotos={ownPhotos} photosByTask={new Map([[GENERAL_TASK_VALUE, ownPhotos.length]])}
+        photoTaskOptions={[]} pendingTaskId={GENERAL_TASK_VALUE} setPendingTaskId={() => {}} photoFilter="all" setPhotoFilter={() => {}}
+        uploadingCount={busy ? 1 : 0} cameraCaptureState={cameraCaptureState} cameraLocationError={cameraLocationError}
+        fileInputRef={galleryInputRef} handleFiles={files => void upload(files, 'gallery')}
+        handleCameraFiles={files => void upload(files, 'camera')} prepareCameraCapture={onReady => void prepareCameraCapture(onReady)}
+        updatePhoto={(path, patch) => { if (patch.caption !== undefined) saveCaption(path, patch.caption); }}
+        setLightbox={setLightbox} setConfirmDelete={setConfirmDelete} />}
+      <DailyReportPhotoLightbox lightbox={lightbox} setLightbox={setLightbox} />
+      <DailyReportPhotoDeleteDialog confirmDelete={confirmDelete} setConfirmDelete={setConfirmDelete} removePhoto={photo => {
+        void save(current => ({ note: current?.note ?? '', photos: (current?.photos ?? []).filter(item => item.path !== photo.id) })).then(async confirmed => {
+          if (confirmed) {
+            const { error: removeError } = await supabase.storage.from(BUCKET).remove([photo.id]);
+            if (removeError) setError(`Foto removida do diário, mas o arquivo não pôde ser excluído: ${removeError.message}`);
+          }
+        });
+      }} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </CardContent>
   </Card>;

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mocks = vi.hoisted(() => ({
   rows: [] as Array<Record<string, unknown>>,
-  upsert: vi.fn(),
+  write: vi.fn(),
   upload: vi.fn(),
   remove: vi.fn(),
   storageFrom: vi.fn(),
@@ -20,7 +20,8 @@ vi.mock('@/integrations/supabase/client', () => ({
     auth: { getUser: async () => ({ data: { user: { id: 'fiscal-1' } } }) },
     from: () => ({
       select: () => ({ eq: () => ({ eq: () => ({ order: async () => ({ data: mocks.rows, error: null }) }) }) }),
-      upsert: mocks.upsert,
+      insert: mocks.write,
+      update: (values: unknown) => ({ eq: () => mocks.write(values) }),
     }),
     storage: { from: (bucket: string) => { mocks.storageFrom(bucket); return {
       upload: mocks.upload,
@@ -34,8 +35,9 @@ import { FiscalNotes } from './FiscalNotes';
 
 describe('apontamentos da Fiscalização', () => {
   beforeEach(() => {
+    localStorage.clear();
     mocks.rows = [];
-    mocks.upsert.mockReset();
+    mocks.write.mockReset();
     mocks.upload.mockReset();
     mocks.remove.mockReset();
     mocks.storageFrom.mockReset();
@@ -55,16 +57,30 @@ describe('apontamentos da Fiscalização', () => {
 
   it('salva o texto somente na tabela da Fiscalização', async () => {
     const single = vi.fn().mockResolvedValue({ data: { id: 'note-1', author_id: 'fiscal-1', note: 'Verificar quadro', photos: [], updated_at: '2026-11-26T10:00:00Z' }, error: null });
-    mocks.upsert.mockReturnValue({ select: () => ({ single }) });
+    mocks.write.mockReturnValue({ select: () => ({ single }) });
     render(<FiscalNotes projectId="project-1" date="2026-11-26" canWrite />);
     const field = await screen.findByPlaceholderText('Registre o apontamento da fiscalização...');
     fireEvent.change(field, { target: { value: 'Verificar quadro' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar apontamento' }));
-    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledWith(
+    fireEvent.blur(field);
+    await waitFor(() => expect(mocks.write).toHaveBeenCalledWith(
       expect.objectContaining({ project_id: 'project-1', report_date: '2026-11-26', author_id: 'fiscal-1', note: 'Verificar quadro' }),
-      { onConflict: 'project_id,report_date,author_id' },
     ));
-    await waitFor(() => expect(screen.getAllByText('Verificar quadro').length).toBe(2));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Salvo'));
+  });
+
+  it('atualiza um apontamento existente sem reenviar sua identidade e mantém o rascunho quando o banco recusa', async () => {
+    mocks.rows = [{ id: 'note-1', author_id: 'fiscal-1', note: 'Texto anterior', photos: [{ path: 'foto.jpg', caption: 'Anterior' }], updated_at: '2026-11-26T10:00:00Z' }];
+    mocks.write.mockReturnValue({ select: () => ({ single: async () => ({ data: null, error: { message: 'A identidade do apontamento não pode ser alterada.' } }) }) });
+    const view = render(<FiscalNotes projectId="project-1" date="2026-11-26" canWrite />);
+    const field = await screen.findByDisplayValue('Texto anterior');
+    fireEvent.change(field, { target: { value: 'Texto revisado' } });
+    fireEvent.blur(field);
+    expect(await screen.findByRole('alert')).toHaveTextContent('A identidade do apontamento não pode ser alterada.');
+    expect(mocks.write).toHaveBeenCalledWith({ note: 'Texto revisado', photos: [{ path: 'foto.jpg', caption: 'Anterior' }] });
+    expect(screen.queryByRole('button', { name: 'Salvar apontamento' })).not.toBeInTheDocument();
+    view.unmount();
+    render(<FiscalNotes projectId="project-1" date="2026-11-26" canWrite />);
+    expect(await screen.findByDisplayValue('Texto revisado')).toBeInTheDocument();
   });
 
   it('não registra foto quando o envio ao armazenamento falha', async () => {
@@ -73,12 +89,12 @@ describe('apontamentos da Fiscalização', () => {
     const input = await screen.findByLabelText('Adicionar fotos da fiscalização');
     fireEvent.change(input, { target: { files: [new File(['imagem'], 'foto.jpg', { type: 'image/jpeg' })] } });
     expect(await screen.findByRole('alert')).toHaveTextContent('Falha no armazenamento');
-    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.write).not.toHaveBeenCalled();
   });
 
   it('oferece câmera e galeria separadas e salva uma legenda em cada foto fiscal', async () => {
     mocks.upload.mockResolvedValue({ error: null });
-    mocks.upsert.mockImplementation((values: { note: string; photos: Array<{ path: string; caption: string }> }) => ({
+    mocks.write.mockImplementation((values: { note: string; photos: Array<{ path: string; caption: string }> }) => ({
       select: () => ({ single: async () => ({
         data: { id: 'note-1', author_id: 'fiscal-1', note: values.note, photos: values.photos, updated_at: '2026-11-26T10:00:00Z' },
         error: null,
@@ -101,18 +117,44 @@ describe('apontamentos da Fiscalização', () => {
     const caption = screen.getAllByRole('textbox', { name: 'Legenda da foto da fiscalização' })[0];
     fireEvent.change(caption, { target: { value: 'Quadro da bomba P5' } });
     fireEvent.blur(caption);
-    await waitFor(() => expect(mocks.upsert).toHaveBeenLastCalledWith(
+    await waitFor(() => expect(mocks.write).toHaveBeenLastCalledWith(
       expect.objectContaining({ photos: [expect.objectContaining({ caption: 'Quadro da bomba P5' }), expect.objectContaining({ caption: '' })] }),
-      { onConflict: 'project_id,report_date,author_id' },
     ));
+    expect(mocks.write.mock.calls[1][0]).not.toHaveProperty('created_at');
+    expect(mocks.write.mock.calls[1][0]).not.toHaveProperty('project_id');
     expect(mocks.storageFrom).toHaveBeenCalledWith('daily-report-fiscal-photos');
     expect(mocks.upload).toHaveBeenCalledWith(expect.stringMatching(/^project-1\/fiscal-1\/.*\.jpg$/), expect.any(File),
       { upsert: false, contentType: 'image/jpeg' });
   });
 
+  it('reabre texto e legenda confirmados e remove somente a foto própria após confirmação', async () => {
+    mocks.rows = [{ id: 'note-1', author_id: 'fiscal-1', note: 'Texto salvo', photos: [{ path: 'project-1/fiscal-1/foto.jpg', caption: 'Foto salva' }], updated_at: '2026-11-26T10:00:00Z' }];
+    mocks.remove.mockResolvedValue({ error: null });
+    mocks.write.mockImplementation((values: { note: string; photos: unknown[] }) => ({
+      select: () => ({ single: async () => {
+        const updated = { ...mocks.rows[0], ...values };
+        mocks.rows = [updated];
+        return { data: updated, error: null };
+      } }),
+    }));
+    const view = render(<FiscalNotes projectId="project-1" date="2026-11-26" canWrite />);
+    const caption = await screen.findByDisplayValue('Foto salva');
+    fireEvent.change(caption, { target: { value: 'Legenda revisada' } }); fireEvent.blur(caption);
+    await waitFor(() => expect(mocks.write).toHaveBeenCalledOnce());
+    view.unmount();
+    render(<FiscalNotes projectId="project-1" date="2026-11-26" canWrite />);
+    expect(await screen.findByDisplayValue('Legenda revisada')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Texto salvo')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('Remover foto'));
+    expect(mocks.remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /^Remover$/ }));
+    await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(['project-1/fiscal-1/foto.jpg']));
+    expect(mocks.write).toHaveBeenLastCalledWith({ note: 'Texto salvo', photos: [] });
+  });
+
   it('obtém GPS antes de abrir a câmera e aplica o carimbo apenas à foto capturada', async () => {
     mocks.upload.mockResolvedValue({ error: null });
-    mocks.upsert.mockImplementation((values: { note: string; photos: unknown[] }) => ({
+    mocks.write.mockImplementation((values: { note: string; photos: unknown[] }) => ({
       select: () => ({ single: async () => ({ data: { id: 'note-1', author_id: 'fiscal-1', ...values, updated_at: '2026-11-26T10:00:00Z' }, error: null }) }),
     }));
     const { container } = render(<FiscalNotes projectId="project-1" date="2026-11-26" canWrite />);
@@ -141,14 +183,14 @@ describe('apontamentos da Fiscalização', () => {
   it('mantém foto já salva quando só a prévia falha', async () => {
     mocks.upload.mockResolvedValue({ error: null });
     mocks.createSignedUrl.mockRejectedValue(new Error('Prévia indisponível'));
-    mocks.upsert.mockImplementation((values: { note: string; photos: unknown[] }) => ({
+    mocks.write.mockImplementation((values: { note: string; photos: unknown[] }) => ({
       select: () => ({ single: async () => ({ data: { id: 'note-1', author_id: 'fiscal-1', ...values, updated_at: '2026-11-26T10:00:00Z' }, error: null }) }),
     }));
     render(<FiscalNotes projectId="project-1" date="2026-11-26" canWrite />);
     const gallery = await screen.findByLabelText('Adicionar fotos da fiscalização');
     fireEvent.change(gallery, { target: { files: [new File(['imagem'], 'foto.jpg', { type: 'image/jpeg' })] } });
     expect(await screen.findByRole('alert')).toHaveTextContent('Foto registrada, mas a prévia não está disponível');
-    expect(mocks.upsert).toHaveBeenCalledOnce();
+    expect(mocks.write).toHaveBeenCalledOnce();
     expect(mocks.remove).not.toHaveBeenCalled();
   });
 });
