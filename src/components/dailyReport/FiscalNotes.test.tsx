@@ -147,7 +147,7 @@ describe('apontamentos da Fiscalização', () => {
     expect(screen.getByDisplayValue('Texto salvo')).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Remover foto'));
     expect(mocks.remove).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Remover', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Remover$/ }));
     await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(['project-1/fiscal-1/foto.jpg']));
     expect(mocks.write).toHaveBeenLastCalledWith({ note: 'Texto salvo', photos: [] });
   });
