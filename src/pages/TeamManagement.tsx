@@ -26,6 +26,15 @@ export default function TeamManagement() {
   const { confirm, dialog: confirmDialog } = useConfirmDelete();
   const navigate = useNavigate();
 
+  const handleBack = () => {
+    const index: unknown = window.history.state?.idx;
+    if (typeof index === 'number' && index > 0) {
+      navigate(-1);
+      return;
+    }
+    navigate('/', { replace: true });
+  };
+
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [memberAttempts, setMemberAttempts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -240,7 +249,7 @@ export default function TeamManagement() {
         <div className="space-y-4 max-w-md">
           <h1 className="text-xl font-semibold">Acesso restrito</h1>
           <p className="text-sm text-muted-foreground">Apenas administradores ou proprietários podem gerenciar usuários.</p>
-          <Button variant="outline" onClick={() => navigate(-1)}>Voltar</Button>
+          <Button variant="outline" onClick={handleBack}>Voltar</Button>
         </div>
       </div>
     );
@@ -251,7 +260,7 @@ export default function TeamManagement() {
       <div className="max-w-4xl mx-auto space-y-6">
         <ModulePageHeader
           eyebrow={(
-            <Button variant="ghost" size="sm" onClick={() => navigate(-1)} className="-ml-2">
+            <Button variant="ghost" size="sm" onClick={handleBack} className="-ml-2">
               <ArrowLeft className="w-4 h-4 mr-1" /> Voltar
             </Button>
           )}

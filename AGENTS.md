@@ -1,5 +1,7 @@
 # Architecture rules
 
+- Team return controls use router history only when its entry index proves an internal predecessor; direct entry falls back to the workspace root to avoid leaving the app.
+
 - Authentication context identity lives in a non-component module shared by provider and hook; hot refresh must not split mounted providers from consumers or bypass the missing-provider guard.
 
 - Period daily-report PDFs read all confirmed reports using paginated inclusive date queries before rendering; partial page state must not omit saved diaries.
