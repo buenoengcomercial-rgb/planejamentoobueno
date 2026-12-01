@@ -58,7 +58,8 @@ export function useProjectAutoSave({
       setSaveStatus(partialSyncPendingRef.current?.projectId === project.id ? 'error' : 'saved');
       return;
     }
-    let waitedForDiary = pendingDailyReportSavesRef.current > 0;
+    if (pendingDailyReportSavesRef.current === 0 && serializeProject(project) === lastSavedProjectJsonRef.current
+      && partialSyncPendingRef.current?.projectId !== project.id) return;
     let cancelled = false;
     if (saveRetryTimerRef.current !== null) {
       window.clearTimeout(saveRetryTimerRef.current);
@@ -72,7 +73,6 @@ export function useProjectAutoSave({
       // Wait for the responsible write, then read the latest merged project.
       while (!cancelled && saveTimerRef.current === timer) {
         if (pendingDailyReportSavesRef.current > 0) {
-          waitedForDiary = true;
           await dailyReportSaveQueueRef.current.catch(() => undefined);
         } else if (inFlightSaveRef.current) {
           await inFlightSaveRef.current.catch(() => undefined);
@@ -83,7 +83,7 @@ export function useProjectAutoSave({
       const latest = rawProjectRef.current;
       if (latest?.id !== project.id || conflictDetectedRef.current) return;
       const currentJson = serializeProject(latest);
-      if (waitedForDiary && currentJson === lastSavedProjectJsonRef.current
+      if (currentJson === lastSavedProjectJsonRef.current
         && partialSyncPendingRef.current?.projectId !== project.id) return;
       if (saveRetryProjectJsonRef.current !== currentJson) {
         saveRetryProjectJsonRef.current = currentJson;

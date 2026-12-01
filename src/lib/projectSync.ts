@@ -531,6 +531,16 @@ export function clearCloudSnapshot(projectId: string) {
   snapshots.delete(projectId);
 }
 
+/** A receipt confirms only this date; other local edits remain unacknowledged. */
+export function acknowledgeDailyReportSave(projectId: string, date: string, report: DailyReport | null): void {
+  const snapshot = snapshots.get(projectId);
+  if (!snapshot?.loadedCollections.has('dailyReports')) return;
+  for (const [id, existing] of snapshot.dailyReports) {
+    if (existing.date === date) snapshot.dailyReports.delete(id);
+  }
+  if (report) snapshot.dailyReports.set(report.id, report);
+}
+
 export class ProjectSnapshotUnavailableError extends Error {
   constructor() {
     super('Os dados desta obra precisam ser recarregados antes de salvar. Nenhuma coleção foi alterada.');

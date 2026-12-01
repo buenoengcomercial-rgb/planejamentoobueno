@@ -53,6 +53,10 @@ describe('apontamentos da Fiscalização', () => {
     expect(screen.queryByRole('button', { name: 'Salvar apontamento' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Câmera' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Legenda da foto da fiscalização' })).not.toBeInTheDocument();
+    const preview = await screen.findByRole('button', { name: 'Ampliar foto da fiscalização: P5' });
+    await waitFor(() => expect(screen.getByRole('img', { name: 'P5' })).toHaveClass('object-contain'));
+    fireEvent.click(preview);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
   it('salva o texto somente na tabela da Fiscalização', async () => {

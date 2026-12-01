@@ -1,5 +1,6 @@
 import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { toast } from 'sonner';
+import { acknowledgeDailyReportSave } from '@/lib/projectSync';
 import { serializeProject } from '@/lib/cloudProjectDraftCore';
 import type { DailyReport, Project } from '@/types/project';
 import type { SaveStatus } from '@/components/SaveStatusIndicator';
@@ -98,6 +99,7 @@ export function saveDailyReportEdits(before: Project, after: Project, context: D
         toast.warning(message);
       });
       const result = await saveOpenDailyReport(after.id, base, expectedLocal);
+      acknowledgeDailyReportSave(after.id, date, result.report);
       if (result.conflicts.length === 0) await clearDailyReportDraft(after.id, actorId, date, recovery.revision).catch(() => {
         toast.warning('Diário confirmado na nuvem. A limpeza da cópia local ainda precisa ser repetida.');
       });
@@ -180,6 +182,7 @@ export async function recoverDailyReportDraft(date: string, discard: boolean, co
   try {
     const confirmed = await loadOpenDailyReport(current.id, date);
     if (rawProjectRef.current?.id !== current.id) return;
+    acknowledgeDailyReportSave(current.id, date, confirmed);
     if (discard) {
       await clearDailyReportDraft(current.id, actorId, date, draft.revision);
       if (dailyReportDraftsRef.current[date]?.revision === draft.revision) {
@@ -194,6 +197,7 @@ export async function recoverDailyReportDraft(date: string, discard: boolean, co
       }
     } else {
       const result = await saveOpenDailyReport(current.id, draft.base, draft.local);
+      acknowledgeDailyReportSave(current.id, date, result.report);
       if (rawProjectRef.current?.id !== current.id) return;
       if (result.conflicts.length > 0) {
         const latest = rawProjectRef.current;

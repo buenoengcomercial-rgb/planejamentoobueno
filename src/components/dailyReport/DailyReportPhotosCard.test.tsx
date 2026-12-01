@@ -183,3 +183,17 @@ describe('DailyReportPhotosCard', () => {
     expect(screen.queryByText(/10\/09\/2026/)).not.toBeInTheDocument();
   });
 });
+
+it('mostra a miniatura inteira e mantém a abertura da foto no Diário editável', () => {
+  const photo = { id: 'vertical', caption: 'Foto inteira' };
+  const open = vi.fn();
+  render(<DailyReportPhotosCard photos={[photo]} visiblePhotos={[photo]} photoUrls={{ vertical: 'https://example.test/foto.jpg' }}
+    photosByTask={new Map()} photoTaskOptions={[]} pendingTaskId="__general__" setPendingTaskId={vi.fn()} photoFilter="all" setPhotoFilter={vi.fn()}
+    uploadingCount={0} cameraCaptureState="idle" fileInputRef={createRef<HTMLInputElement>()} handleFiles={vi.fn()} handleCameraFiles={vi.fn()}
+    prepareCameraCapture={vi.fn()} updatePhoto={vi.fn()} setLightbox={open} setConfirmDelete={vi.fn()} />);
+  const image = screen.getByRole('img', { name: 'Foto inteira' });
+  expect(image).toHaveClass('object-contain');
+  expect(image).not.toHaveClass('object-cover');
+  fireEvent.click(image);
+  expect(open).toHaveBeenCalledWith(photo);
+});
