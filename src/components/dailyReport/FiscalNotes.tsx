@@ -184,7 +184,9 @@ function FiscalNotesForDay({ projectId, date, canWrite }: Props) {
         {row.note && <p className="mt-2 whitespace-pre-wrap text-sm">{row.note}</p>}
         <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {row.photos.map(photo => <figure key={photo.path} className="overflow-hidden rounded-md border bg-card">
-            {urls[photo.path] ? <img src={urls[photo.path]} alt={photo.caption || 'Foto da fiscalização'} loading="lazy" className="aspect-[4/3] w-full object-cover" /> : <div className="aspect-[4/3] bg-muted" />}
+            <button type="button" className="block aspect-[4/3] w-full bg-muted" aria-label={`Ampliar foto da fiscalização: ${photo.caption || 'Sem legenda'}`} onClick={() => setLightbox({ id: photo.path, caption: photo.caption })}>
+            {urls[photo.path] ? <img src={urls[photo.path]} alt={photo.caption || 'Foto da fiscalização'} loading="lazy" className="h-full w-full object-contain" /> : <div className="aspect-[4/3] bg-muted" />}
+            </button>
             <figcaption className="p-2">
               <span className="text-xs">{photo.caption || 'Sem legenda'}</span>
             </figcaption>

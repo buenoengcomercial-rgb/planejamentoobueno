@@ -18,7 +18,7 @@ function PhotoThumb({ att, resolvedUrl }: { att: DailyReportAttachment; resolved
     );
   }
   return (
-    <img src={src} alt={att.caption || att.fileName || 'foto'} className="w-full h-full object-cover" loading="lazy" />
+    <img src={src} alt={att.caption || att.fileName || 'foto'} className="w-full h-full object-contain" loading="lazy" />
   );
 }
 

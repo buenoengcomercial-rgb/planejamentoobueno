@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setCloudSnapshot, clearCloudSnapshot, syncProjectMetadataAtomically } from '@/lib/projectSync';
 import { waitFor } from '@testing-library/react';
 import type { DailyReport, Project } from '@/types/project';
 import { recoverDailyReportDraft, saveDailyReportEdits, type DailyReportSaveContext } from './dailyReportSaveController';
@@ -76,6 +77,18 @@ describe('Diário: fila, rascunho e confirmação', () => {
     expect(mocks.clear).toHaveBeenCalledWith(after.id, 'actor-1', date, expect.any(String));
     expect(scope.dailyReportDraftsRef.current[date]).toBeUndefined();
     expect(scope.clearLocalProjectCollections).toHaveBeenCalledWith(after.id, ['dailyReports']);
+  });
+
+  it('não deixa o Diário confirmado pendente na comparação do salvamento geral', async () => {
+    const before = project(report('antes'));
+    const after = project(report('confirmado'));
+    setCloudSnapshot(before.id, before);
+    const scope = context(after);
+    mocks.save.mockResolvedValue({ report: after.dailyReports[0], conflicts: [] });
+    saveDailyReportEdits(before, after, scope);
+    await scope.dailyReportSaveQueueRef.current;
+    await expect(syncProjectMetadataAtomically(after, 'org', { actorId: 'actor-1', expectedUpdatedAt: 'v1', onConfirmed: vi.fn() })).resolves.toBe('v1');
+    clearCloudSnapshot(before.id);
   });
 
   it('mantém a revisão mais recente quando a resposta anterior chega atrasada', async () => {

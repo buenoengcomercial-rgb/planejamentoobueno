@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useOrganization } from '@/hooks/useOrganization';
+import { DailyReportPhotoLightbox } from '@/components/dailyReport/DailyReportPhotoLightbox';
 import { FiscalNotes } from '@/components/dailyReport/FiscalNotes';
 import AppSidebar from '@/components/AppSidebar';
 import { ModulePageHeader } from '@/components/ModulePageHeader';
@@ -16,11 +17,13 @@ type ProjectSummary = { id: string; name: string; updated_at: string };
 type Production = { taskId: string; taskName: string; actualQuantity: number | null; notes: string | null };
 type Payload = { report: DailyReport | null; production: Production[] };
 
-function WorkPhoto({ photo }: { photo: DailyReportAttachment }) {
+function WorkPhoto({ photo, onOpen }: { photo: DailyReportAttachment; onOpen: () => void }) {
   const src = usePhotoSrc(photo);
   return <figure className="overflow-hidden rounded-lg border">
-    {src ? <img src={src} alt={photo.caption || 'Foto da obra'} loading="lazy" className="aspect-[4/3] w-full object-cover" />
+    <button type="button" className="block aspect-[4/3] w-full bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Ampliar foto: ${photo.caption || photo.taskName || 'Foto da obra'}`} onClick={onOpen}>
+    {src ? <img src={src} alt={photo.caption || 'Foto da obra'} loading="lazy" className="h-full w-full object-contain" />
       : <div className="flex aspect-[4/3] items-center justify-center bg-muted text-sm text-muted-foreground">Foto indisponível</div>}
+    </button>
     <figcaption className="p-2 text-sm">{photo.caption || photo.taskName || 'Sem legenda'}</figcaption>
   </figure>;
 }
@@ -34,6 +37,7 @@ export default function FiscalDiary() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [date, setDate] = useState(todayISO);
+  const [lightbox, setLightbox] = useState<DailyReportAttachment | null>(null);
   const [payload, setPayload] = useState<Payload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -67,7 +71,7 @@ export default function FiscalDiary() {
   useEffect(() => {
     if (!projectId) return;
     let active = true;
-    setLoading(true); setError(''); setPayload(null);
+    setLoading(true); setError(''); setPayload(null); setLightbox(null);
     void (async () => {
       const { data, error: reportError } = await supabase.rpc('fiscal_diary_report', { p_project_id: projectId, p_date: date });
       if (!active) return;
@@ -145,9 +149,10 @@ export default function FiscalDiary() {
         </div>
         <FiscalNotes projectId={projectId} date={date} canWrite />
         <Card><CardHeader><CardTitle className="text-base">Fotos da Obra ({photos.length})</CardTitle></CardHeader>
-          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{photos.map(photo => <WorkPhoto key={photo.id} photo={photo} />)}</CardContent>
+          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{photos.map(photo => <WorkPhoto key={photo.id} photo={photo} onOpen={() => setLightbox(photo)} />)}</CardContent>
         </Card>
       </>}
+      <DailyReportPhotoLightbox lightbox={lightbox} setLightbox={setLightbox} />
       </div>
     </main>
   </div>;

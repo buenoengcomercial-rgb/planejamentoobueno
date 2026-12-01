@@ -66,3 +66,12 @@ it('aguarda o Diário e a gravação em andamento antes de enviar só a última 
   await act(async () => { options.inFlightSaveRef.current = null; finishSave(); });
   expect(options.persistProject).toHaveBeenCalledExactlyOnceWith(latest, 'org');
 });
+
+it('não reenvia ao salvamento geral um Diário já confirmado antes do efeito', async () => {
+  const options = setup();
+  options.lastSavedProjectJsonRef.current = JSON.stringify(project);
+  renderHook(() => useProjectAutoSave(options));
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(options.persistProject).not.toHaveBeenCalled();
+  expect(options.setSaveStatus).not.toHaveBeenCalled();
+});
