@@ -106,7 +106,10 @@ export async function loadInitialProject(options: BootstrapOptions): Promise<Boo
   });
   // A leitura do livro de estoque tem um prazo por página. A abertura pode
   // exceder esse prazo mesmo quando cada requisição confirma normalmente.
-  const record = await (selection.view === 'warehouse' ? opening : withReadDeadline(opening));
+  // A pending draft may request the warehouse ledger from another route.
+  // Its paginated reads retain their own deadlines, just as in Warehouse.
+  const readsWarehouseLedger = collections.some(collection => collection.startsWith('warehouse'));
+  const record = await (readsWarehouseLedger ? opening : withReadDeadline(opening));
   if (options.isCancelled()) {
     if (record) discardCloudProjectRecord(record);
     return null;
