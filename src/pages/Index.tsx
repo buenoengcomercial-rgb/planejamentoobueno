@@ -174,6 +174,7 @@ export default function Index() {
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = useState(false);
   const [draftProjectForImport, setDraftProjectForImport] = useState<Project | null>(null);
   const [warehouseTab, setWarehouseTab] = useState<WarehouseTab>('painel');
+  const [warehousePanelPlanningProjectId, setWarehousePanelPlanningProjectId] = useState<string | null>(null);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
   const [dataLoadRetry, setDataLoadRetry] = useState(0);
   const [partialSyncIssue, setPartialSyncIssue] = useState<{
@@ -333,8 +334,9 @@ export default function Index() {
   const allowedViews = role ? APP_VIEWS.filter(view => canAccessAppView(role, view)) : undefined;
   const requiredProjectCollections = useMemo(
     () => projectCollectionsForView(safeCurrentView, warehouseTab,
-      safeCurrentView === 'measurement' && independentMeasurementProjectId === rawProject?.id),
-    [safeCurrentView, warehouseTab, independentMeasurementProjectId, rawProject?.id],
+      safeCurrentView === 'measurement' && independentMeasurementProjectId === rawProject?.id,
+      !!rawProject?.id && warehousePanelPlanningProjectId === rawProject.id),
+    [safeCurrentView, warehouseTab, independentMeasurementProjectId, rawProject?.id, warehousePanelPlanningProjectId],
   );
   const requiredProjectCollectionsKey = requiredProjectCollections.join('|');
   activeDataScopeKeyRef.current = requiredProjectCollectionsKey;
@@ -352,7 +354,10 @@ export default function Index() {
   const staleCurrentViewCollections = areaHydration.stale;
   const missingProjectCollections = areaHydration.missing;
   const collectionsToHydrate = areaHydration.collections;
-  const currentViewDataReady = areaHydration.ready;
+  // Loading optional analyses must not unmount the already confirmed operational panel.
+  const currentViewDataReady = safeCurrentView === 'warehouse' && warehouseTab === 'painel'
+    ? !!rawProject?.id && getMissingProjectCollections(rawProject.id, projectCollectionsForView('warehouse', 'painel')).length === 0
+    : areaHydration.ready;
 
   const markRemoteCollections = useCallback((projectId: string, collections: readonly ProjectCollectionKey[]) => {
     if (normalizeProjectCollections(collections).length === 0) return;
@@ -402,6 +407,7 @@ export default function Index() {
     const cloudProjectForBaseline = projectToLoad;
     let projectForState = projectToLoad;
     if (rawProjectRef.current?.id !== projectToLoad?.id) {
+      setWarehousePanelPlanningProjectId(null);
       setLastRemoteCheckAt(null);
       setDailyReportSaveErrors({});
       resetProjectScopes(rawProjectRef.current?.id ?? null, projectToLoad?.id ?? null);
@@ -1804,6 +1810,15 @@ export default function Index() {
             commitWarehouseScopedNow={commitWarehouseScopedNow}
             commitAttachmentMigrationNow={commitAttachmentMigrationNow}
             warehouseTab={warehouseTab}
+            warehousePanelPlanning={{
+              ready: warehousePanelPlanningProjectId === project.id && areaHydration.ready,
+              loading: warehousePanelPlanningProjectId === project.id && !areaHydration.ready && !dataLoadError,
+              error: warehousePanelPlanningProjectId === project.id ? dataLoadError : null,
+              load: () => {
+                setWarehousePanelPlanningProjectId(project.id);
+                setDataLoadRetry(value => value + 1);
+              },
+            }}
             onWarehouseTabChange={nextTab => {
               if (warehouseClientOperationInFlightRef.current || warehouseOperationInFlightRef.current || warehouseScopedOperationInFlightRef.current) {
                 toast.warning('Aguarde a confirmação da operação do Almoxarifado na nuvem.');

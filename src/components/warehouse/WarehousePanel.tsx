@@ -14,11 +14,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { WarehouseSectionHeader } from './WarehouseVisual';
 import { toast } from 'sonner';
 
+export interface WarehousePanelPlanning {
+  ready: boolean;
+  loading: boolean;
+  error: string | null;
+  load: () => void;
+}
+
 interface Props {
   project: Project;
   onProjectChange: (next: Project) => void;
   onCommitWarehouseScoped?: (next: Project, domain: 'receipt', expectedBase?: Project) => Promise<Project>;
   auditActor?: WarehouseAuditActor;
+  planning?: WarehousePanelPlanning;
 }
 
 const StatCard = ({ label, value, tone, hint }: { label: string; value: string | number; tone?: 'ok' | 'warn' | 'danger' | 'primary'; hint?: string }) => {
@@ -52,14 +60,16 @@ function dateBR(value?: string) {
   return `${day}/${month}/${year}`;
 }
 
-export default function WarehousePanel({ project, onProjectChange, onCommitWarehouseScoped, auditActor }: Props) {
+export default function WarehousePanel({ project, onProjectChange, onCommitWarehouseScoped, auditActor, planning }: Props) {
   const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
+  const planningReady = planning?.ready ?? true;
   const rows = useMemo(
-    () => computeWarehouseRows(project, { materialOnly: true, confirmedOnly: true, includeManual: true }),
-    [project],
+    () => computeWarehouseRows(project, { materialOnly: true, confirmedOnly: true, includeManual: true,
+      includePlanning: planningReady, includeValuation: false }),
+    [project, planningReady],
   );
   const s = useMemo(() => panelSummary(project, rows), [project, rows]);
-  const usageByChapter = useMemo(() => computeWarehouseUsageByChapter(project), [project]);
+  const usageByChapter = useMemo(() => planningReady ? computeWarehouseUsageByChapter(project) : null, [project, planningReady]);
   const monthlyCosts = useMemo(() => computeWarehouseMonthlyCosts(project), [project]);
   const wh = ensureWarehouse(project).warehouse!;
   const underMin = rows.filter(r => r.underMin).slice(0, 8);
@@ -98,12 +108,11 @@ export default function WarehousePanel({ project, onProjectChange, onCommitWareh
       <section className="overflow-hidden rounded-xl border bg-card shadow-sm">
         <WarehouseSectionHeader icon={LayoutDashboard} title="Painel do almoxarifado" description="Veja primeiro o que precisa de atenção." help="Os indicadores resumem perdas, estoque baixo, cautelas, faturas e consumo já registrados no sistema." />
       </section>
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
         <StatCard label="Perdas" value={s.totalLosses} tone="danger" />
         <StatCard label="Abaixo do mínimo" value={s.underMinCount} tone={s.underMinCount > 0 ? 'danger' : undefined} />
         <StatCard label="Termos em aberto" value={s.openCustodyCount} />
         <StatCard label="Termos vencidos" value={s.overdueCustodyCount} tone={s.overdueCustodyCount > 0 ? 'danger' : undefined} />
-        <StatCard label="Divergência > 10%" value={s.divergenceCount} tone={s.divergenceCount > 0 ? 'warn' : undefined} />
       </div>
 
       <div className="bg-card border border-border rounded-md p-3">
@@ -324,6 +333,18 @@ export default function WarehousePanel({ project, onProjectChange, onCommitWareh
         )}
       </div>
 
+      {!planningReady && <section className="rounded-md border bg-card p-3 space-y-2" aria-label="Análises da obra">
+        <div className="font-semibold text-sm">Análises da obra</div>
+        <p className="text-sm text-muted-foreground">Compare o consumo com o orçamento e consulte os capítulos da obra.</p>
+        {planning?.loading && <p role="status" className="text-sm">Carregando análises da obra…</p>}
+        {planning?.error && <p role="alert" className="text-sm text-destructive">{planning.error}</p>}
+        <Button variant="outline" disabled={planning?.loading} onClick={planning?.load}>
+          {planning?.error ? 'Tentar carregar análises novamente' : 'Carregar análises da obra'}
+        </Button>
+      </section>}
+
+      {usageByChapter && <div className="space-y-3">
+      <StatCard label="Divergência > 10%" value={s.divergenceCount} tone={s.divergenceCount > 0 ? 'warn' : undefined} />
       <div className="bg-card border border-border rounded-md p-3">
         <div className="flex items-start justify-between gap-2 mb-2">
           <div>
@@ -372,6 +393,7 @@ export default function WarehousePanel({ project, onProjectChange, onCommitWareh
           </table></>
         )}
       </div>
+      </div>}
     </div>
   );
 }

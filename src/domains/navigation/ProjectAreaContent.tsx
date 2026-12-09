@@ -76,6 +76,7 @@ export interface ProjectAreaContentProps {
   commitAttachmentMigrationNow: ComponentProps<typeof WarehouseView>['onCommitAttachmentMigration'];
   warehouseTab: WarehouseTab;
   onWarehouseTabChange: (tab: WarehouseTab) => void;
+  warehousePanelPlanning?: ComponentProps<typeof WarehouseView>['panelPlanning'];
 }
 
 export default function ProjectAreaContent({
@@ -92,7 +93,7 @@ export default function ProjectAreaContent({
   applyWarehouseCloudConfirmation, prepareWarehouseRequisitionOperation,
   commitWarehouseRequisitionNow, runCriticalWarehouseClientOperation,
   commitWarehouseScopedNow, commitAttachmentMigrationNow, warehouseTab,
-  onWarehouseTabChange,
+  onWarehouseTabChange, warehousePanelPlanning,
 }: ProjectAreaContentProps) {
   const productionRoutineNavigation = (active: 'production' | 'routine') => (
     <div className="border-b border-border bg-card px-3 pt-3 sm:px-4 lg:px-5">
@@ -284,6 +285,7 @@ export default function ProjectAreaContent({
           activeTab={warehouseTab}
           onActiveTabChange={onWarehouseTabChange}
           isTabDataReady={currentViewDataReady}
+          panelPlanning={warehousePanelPlanning}
         />
       );
   }

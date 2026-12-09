@@ -5,6 +5,7 @@ import { LayoutDashboard, Boxes, ArrowLeftRight, ClipboardList, HardHat, ListChe
 import { ensureWarehouse, normalizeWarehouseReceiverName } from '@/lib/warehouse';
 import { readWarehouseProjectState } from '@/lib/warehouseProjectState';
 import { lazyWithReload } from '@/lib/lazyWithReload';
+import type { WarehousePanelPlanning } from './WarehousePanel';
 import { scheduleIdlePreload } from '@/lib/idlePreload';
 import './warehouse-visual.css';
 import type { WarehouseCloudCommitResult, WarehouseCloudOperation } from '@/lib/warehouseCloudCommit';
@@ -98,9 +99,10 @@ interface Props {
   activeTab?: WarehouseTab;
   onActiveTabChange?: (tab: WarehouseTab) => void;
   isTabDataReady?: boolean;
+  panelPlanning?: WarehousePanelPlanning;
 }
 
-export default function Warehouse({ project, onProjectChange, onCommitProject, onCloudWarehouseOperationConfirmed, onPrepareCloudWarehouseOperation, onCommitCloudWarehouseOperation, onRunCriticalCloudWarehouseOperation, onCommitWarehouseScoped, onCommitAttachmentMigration, storageMaintenanceOrganizationId, canManageFiscalNotes = true, canReviewFiscalCosts = true, canViewPanel = true, canApproveInventory = true, canArchiveWarehouseRecords = true, canEditPostedWarehouseRecords = false, canCorrectDeliveredRequisitions = false, canSupplementRequisitions = false, canCancelDeliveredRequisitions = false, canDeleteWarehouseRecords = false, canManageEquipmentGroups = true, canOptimizeStorage = false, auditActor, activeTab, onActiveTabChange, isTabDataReady = true }: Props) {
+export default function Warehouse({ project, onProjectChange, onCommitProject, onCloudWarehouseOperationConfirmed, onPrepareCloudWarehouseOperation, onCommitCloudWarehouseOperation, onRunCriticalCloudWarehouseOperation, onCommitWarehouseScoped, onCommitAttachmentMigration, storageMaintenanceOrganizationId, canManageFiscalNotes = true, canReviewFiscalCosts = true, canViewPanel = true, canApproveInventory = true, canArchiveWarehouseRecords = true, canEditPostedWarehouseRecords = false, canCorrectDeliveredRequisitions = false, canSupplementRequisitions = false, canCancelDeliveredRequisitions = false, canDeleteWarehouseRecords = false, canManageEquipmentGroups = true, canOptimizeStorage = false, auditActor, activeTab, onActiveTabChange, isTabDataReady = true, panelPlanning }: Props) {
   const [internalTab, setInternalTab] = useState<WarehouseTab>(() => readWarehouseTab(project.id, canViewPanel, canOptimizeStorage));
   const [focusedRequisitionId, setFocusedRequisitionId] = useState<string | null>(null);
   const [receiverName, setReceiverName] = useState('');
@@ -224,7 +226,7 @@ export default function Warehouse({ project, onProjectChange, onCommitProject, o
           <Suspense fallback={<WarehouseAreaFallback />}>
             {canViewPanel && (
               <TabsContent value="painel" className="mt-3">
-                <WarehousePanel project={ensured} onProjectChange={onProjectChange} onCommitWarehouseScoped={onCommitWarehouseScoped} auditActor={auditActor} />
+                <WarehousePanel project={ensured} onProjectChange={onProjectChange} onCommitWarehouseScoped={onCommitWarehouseScoped} auditActor={auditActor} planning={panelPlanning} />
               </TabsContent>
             )}
             <TabsContent value="notas" className="mt-3">

@@ -616,13 +616,18 @@ export function warehouseValuationForItem(
   itemKey: string,
   beforeCreatedAt?: string,
 ): WarehouseValuationPosition {
+  return valueWarehouseMovements(state.movements
+    .filter(m => m.itemKey === itemKey && !m.reversedById && m.type !== 'estorno')
+    .filter(m => !beforeCreatedAt || m.createdAt < beforeCreatedAt));
+}
+
+/** The same valuation rules for a material's own slice; never mutates the ledger. */
+function valueWarehouseMovements(input: readonly WarehouseMovement[]): WarehouseValuationPosition {
   let quantity = 0;
   let inventoryValue = 0;
   let consumedCost = 0;
   let incomplete = false;
-  const movements = state.movements
-    .filter(m => m.itemKey === itemKey && !m.reversedById && m.type !== 'estorno')
-    .filter(m => !beforeCreatedAt || m.createdAt < beforeCreatedAt)
+  const movements = [...input]
     // Stable sort preserves the ledger's append order for events in the same
     // millisecond. UUID order can otherwise move a withdrawal before its entry.
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -2528,6 +2533,10 @@ export interface WarehouseRowsOptions {
   confirmedOnly?: boolean;
   includeManual?: boolean;
   includeArchived?: boolean;
+  /** Operational indicators do not interpret unloaded planning as zero. */
+  includePlanning?: boolean;
+  /** Balances/minima do not need inventory valuation. Full consumers keep it. */
+  includeValuation?: boolean;
 }
 
 export function createManualWarehouseItem(
@@ -2647,7 +2656,18 @@ export function computeWarehouseRows(project: Project, opts: WarehouseRowsOption
   const wh = p.warehouse!;
   const map = new Map<string, WarehouseRow>();
   const archivedKeys = new Set(wh.items.filter(item => item.archivedAt).map(item => item.key));
-  const projectMaterials = new Map(suggestMaterialsFromProject(project).map(item => [item.key, item] as const));
+  const projectMaterials = new Map((opts.includePlanning === false ? [] : suggestMaterialsFromProject(project))
+    .map(item => [item.key, item] as const));
+  // Call-local grouping preserves fresh values after every confirmed change.
+  const valuationMovements = new Map<string, WarehouseMovement[]>();
+  if (opts.includeValuation !== false) {
+    for (const movement of wh.movements) {
+      if (movement.reversedById || movement.type === 'estorno') continue;
+      const group = valuationMovements.get(movement.itemKey) ?? [];
+      group.push(movement);
+      valuationMovements.set(movement.itemKey, group);
+    }
+  }
   const linksByWarehouseItem = new Map<string, WarehouseProjectMaterialLink[]>();
   for (const link of wh.materialLinks ?? []) {
     const list = linksByWarehouseItem.get(link.warehouseItemKey) ?? [];
@@ -2755,11 +2775,13 @@ export function computeWarehouseRows(project: Project, opts: WarehouseRowsOption
     }, config?.plannedQuantity ?? 0));
     r.linkStatus = links.length ? 'linked' : config?.unplannedReason ? 'unplanned' : 'pending';
     r.archived = !!config?.archivedAt;
-    const valuation = warehouseValuationForItem(wh, r.key);
-    r.averageUnitCost = valuation.averageUnitCost;
-    r.inventoryValue = valuation.incomplete ? undefined : valuation.inventoryValue;
-    r.consumedCost = valuation.consumedCost;
-    r.valuationIncomplete = valuation.incomplete;
+    if (opts.includeValuation !== false) {
+      const valuation = valueWarehouseMovements(valuationMovements.get(r.key) ?? []);
+      r.averageUnitCost = valuation.averageUnitCost;
+      r.inventoryValue = valuation.incomplete ? undefined : valuation.inventoryValue;
+      r.consumedCost = valuation.consumedCost;
+      r.valuationIncomplete = valuation.incomplete;
+    }
     r.underMin = r.minStock != null && r.balance < r.minStock;
   }
   return Array.from(map.values()).sort((a, b) => a.description.localeCompare(b.description, 'pt-BR'));

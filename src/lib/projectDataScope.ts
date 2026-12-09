@@ -198,9 +198,7 @@ const VIEW_COLLECTIONS: Record<Exclude<AppView, 'warehouse'>, ProjectCollectionK
 const WAREHOUSE_TAB_COLLECTIONS: Record<WarehouseTab, ProjectCollectionKey[]> = {
   painel: unique([
     ...WAREHOUSE_LEGACY_GUARD,
-    'warehouseMovements',
     'warehouseCustody',
-    ...WAREHOUSE_PLANNING,
   ]),
   notas: unique([
     ...WAREHOUSE_LEGACY_GUARD,
@@ -264,7 +262,11 @@ export function projectCollectionsForView(
   view: AppView,
   warehouseTab: WarehouseTab = 'painel',
   independentMeasurement = false,
+  warehousePanelPlanning = false,
 ): ProjectCollectionKey[] {
+  if (view === 'warehouse' && warehouseTab === 'painel' && warehousePanelPlanning) {
+    return unique([...WAREHOUSE_TAB_COLLECTIONS.painel, ...WAREHOUSE_PLANNING]);
+  }
   if (view === 'warehouse') return WAREHOUSE_TAB_COLLECTIONS[warehouseTab];
   // The incorporated sheet owns its quantities and periods. It only needs the
   // legacy project's analytic catalog and approved additives for its UI.
