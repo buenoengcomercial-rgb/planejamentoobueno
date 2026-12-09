@@ -1811,6 +1811,7 @@ export default function Index() {
             commitAttachmentMigrationNow={commitAttachmentMigrationNow}
             warehouseTab={warehouseTab}
             warehousePanelPlanning={{
+              warehouseVersion: currentWarehouseVersionRef.current,
               ready: warehousePanelPlanningProjectId === project.id && areaHydration.ready,
               loading: warehousePanelPlanningProjectId === project.id && !areaHydration.ready && !dataLoadError,
               error: warehousePanelPlanningProjectId === project.id ? dataLoadError : null,

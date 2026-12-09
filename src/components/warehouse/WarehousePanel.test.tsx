@@ -4,6 +4,15 @@ import { warehousePerformanceProject } from '@/test/fixtures/warehousePerformanc
 import WarehousePanel from './WarehousePanel';
 
 describe('Painel operacional antes das análises', () => {
+  it('não apresenta cautelas ainda não consultadas como coleção vazia', () => {
+    const retry = vi.fn();
+    render(<WarehousePanel project={warehousePerformanceProject(1, 0)} onProjectChange={vi.fn()}
+      planning={{ ready: false, loading: false, error: null, load: vi.fn() }}
+      custody={{ value: null, loading: false, error: 'timeout', retry }} />);
+    expect(screen.getAllByText('—')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Conferir cautelas novamente' }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
   it('não acessa o catálogo ainda não carregado e mantém faturas disponíveis se a análise falhar', () => {
     const project = warehousePerformanceProject(2, 4);
     Object.defineProperty(project, 'analyticCompositions', { get: () => { throw new Error('Catálogo não carregado'); } });

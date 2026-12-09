@@ -13,10 +13,10 @@ import {
 describe('escopos progressivos de dados da obra', () => {
   it('abre o Painel com o estoque completo e carrega planejamento só ao solicitar análises', () => {
     expect(projectCollectionsForView('warehouse', 'painel')).toEqual([
-      'warehouseMovements', 'stockMovements', 'warehouseCustody',
+      'warehouseMovements', 'stockMovements',
     ]);
     expect(projectCollectionsForView('warehouse', 'painel', false, true)).toEqual(expect.arrayContaining([
-      'warehouseMovements', 'stockMovements', 'warehouseCustody', 'tasks', 'eapChapters',
+      'warehouseMovements', 'stockMovements', 'tasks', 'eapChapters',
       'budgetItems', 'analyticCompositions', 'additives',
     ]));
   });

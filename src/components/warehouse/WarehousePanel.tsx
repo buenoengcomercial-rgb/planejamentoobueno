@@ -13,12 +13,14 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { WarehouseSectionHeader } from './WarehouseVisual';
 import { toast } from 'sonner';
+import type { CustodySummaryState } from '@/hooks/useWarehouseCustodySummary';
 
 export interface WarehousePanelPlanning {
   ready: boolean;
   loading: boolean;
   error: string | null;
   load: () => void;
+  warehouseVersion?: number | null;
 }
 
 interface Props {
@@ -27,6 +29,7 @@ interface Props {
   onCommitWarehouseScoped?: (next: Project, domain: 'receipt', expectedBase?: Project) => Promise<Project>;
   auditActor?: WarehouseAuditActor;
   planning?: WarehousePanelPlanning;
+  custody?: CustodySummaryState;
 }
 
 const StatCard = ({ label, value, tone, hint }: { label: string; value: string | number; tone?: 'ok' | 'warn' | 'danger' | 'primary'; hint?: string }) => {
@@ -60,7 +63,7 @@ function dateBR(value?: string) {
   return `${day}/${month}/${year}`;
 }
 
-export default function WarehousePanel({ project, onProjectChange, onCommitWarehouseScoped, auditActor, planning }: Props) {
+export default function WarehousePanel({ project, onProjectChange, onCommitWarehouseScoped, auditActor, planning, custody }: Props) {
   const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
   const planningReady = planning?.ready ?? true;
   const rows = useMemo(
@@ -111,9 +114,12 @@ export default function WarehousePanel({ project, onProjectChange, onCommitWareh
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
         <StatCard label="Perdas" value={s.totalLosses} tone="danger" />
         <StatCard label="Abaixo do mínimo" value={s.underMinCount} tone={s.underMinCount > 0 ? 'danger' : undefined} />
-        <StatCard label="Termos em aberto" value={s.openCustodyCount} />
-        <StatCard label="Termos vencidos" value={s.overdueCustodyCount} tone={s.overdueCustodyCount > 0 ? 'danger' : undefined} />
+        <StatCard label="Termos em aberto" value={custody ? custody.value?.open ?? '—' : s.openCustodyCount} hint={custody?.loading ? 'Conferindo cautelas…' : undefined} />
+        <StatCard label="Termos vencidos" value={custody ? custody.value?.overdue ?? '—' : s.overdueCustodyCount} tone={(custody ? custody.value?.overdue ?? 0 : s.overdueCustodyCount) > 0 ? 'danger' : undefined} />
       </div>
+      {custody?.error && <div role="alert" className="rounded-md border p-3 text-sm">
+        Não foi possível conferir as cautelas. <Button variant="outline" onClick={custody.retry}>Conferir cautelas novamente</Button>
+      </div>}
 
       <div className="bg-card border border-border rounded-md p-3">
         <div className="text-xs font-semibold mb-2 flex items-center gap-1.5">

@@ -198,7 +198,6 @@ const VIEW_COLLECTIONS: Record<Exclude<AppView, 'warehouse'>, ProjectCollectionK
 const WAREHOUSE_TAB_COLLECTIONS: Record<WarehouseTab, ProjectCollectionKey[]> = {
   painel: unique([
     ...WAREHOUSE_LEGACY_GUARD,
-    'warehouseCustody',
   ]),
   notas: unique([
     ...WAREHOUSE_LEGACY_GUARD,

@@ -6,6 +6,7 @@ import { ensureWarehouse, normalizeWarehouseReceiverName } from '@/lib/warehouse
 import { readWarehouseProjectState } from '@/lib/warehouseProjectState';
 import { lazyWithReload } from '@/lib/lazyWithReload';
 import type { WarehousePanelPlanning } from './WarehousePanel';
+import { useWarehouseCustodySummary } from '@/hooks/useWarehouseCustodySummary';
 import { scheduleIdlePreload } from '@/lib/idlePreload';
 import './warehouse-visual.css';
 import type { WarehouseCloudCommitResult, WarehouseCloudOperation } from '@/lib/warehouseCloudCommit';
@@ -108,6 +109,8 @@ export default function Warehouse({ project, onProjectChange, onCommitProject, o
   const [receiverName, setReceiverName] = useState('');
   const [savingReceiver, setSavingReceiver] = useState(false);
   const tab = activeTab ?? internalTab;
+  const custodySummary = useWarehouseCustodySummary(project.id, panelPlanning?.warehouseVersion,
+    tab === 'painel' && !!panelPlanning && isTabDataReady);
   const setTab = useCallback((next: WarehouseTab) => {
     setInternalTab(next);
     onActiveTabChange?.(next);
@@ -226,7 +229,7 @@ export default function Warehouse({ project, onProjectChange, onCommitProject, o
           <Suspense fallback={<WarehouseAreaFallback />}>
             {canViewPanel && (
               <TabsContent value="painel" className="mt-3">
-                <WarehousePanel project={ensured} onProjectChange={onProjectChange} onCommitWarehouseScoped={onCommitWarehouseScoped} auditActor={auditActor} planning={panelPlanning} />
+                <WarehousePanel project={ensured} onProjectChange={onProjectChange} onCommitWarehouseScoped={onCommitWarehouseScoped} auditActor={auditActor} planning={panelPlanning} custody={panelPlanning ? custodySummary : undefined} />
               </TabsContent>
             )}
             <TabsContent value="notas" className="mt-3">
