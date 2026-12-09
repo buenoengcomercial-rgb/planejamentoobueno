@@ -11,6 +11,15 @@ import {
 } from '@/lib/projectDataScope';
 
 describe('escopos progressivos de dados da obra', () => {
+  it('abre o Painel com o estoque completo e carrega planejamento só ao solicitar análises', () => {
+    expect(projectCollectionsForView('warehouse', 'painel')).toEqual([
+      'warehouseMovements', 'stockMovements',
+    ]);
+    expect(projectCollectionsForView('warehouse', 'painel', false, true)).toEqual(expect.arrayContaining([
+      'warehouseMovements', 'stockMovements', 'tasks', 'eapChapters',
+      'budgetItems', 'analyticCompositions', 'additives',
+    ]));
+  });
   it('abre o Dashboard sem carregar históricos operacionais pesados', () => {
     const scope = projectCollectionsForView('dashboard');
 

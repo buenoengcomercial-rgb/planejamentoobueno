@@ -1464,7 +1464,17 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      warehouse_custody_summary: {
+        Row: {
+          id: string
+          project_id: string
+          status: string | null
+          due_date: string | null
+          returned_at: string | null
+          equipment_statuses: Json | null
+        }
+        Relationships: []
+      }
     }
     Functions: {
       backfill_tasks_recursive: {
