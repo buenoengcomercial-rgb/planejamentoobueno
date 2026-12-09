@@ -13,7 +13,10 @@ beforeAll(async () => {
     GRANT SELECT ON warehouse_custody TO authenticated;
     INSERT INTO warehouse_custody VALUES ('a','allowed','{"status":"parcial","dueDate":"2026-01-01","equipments":[{"status":"em_uso","equipmentPhoto":{"dataUrl":"private-photo"}},{"status":"devolvido"}],"signatureReceiver":"private-signature"}'),
       ('b','forbidden','{"status":"em_uso"}');`);
-  await db.exec(await readFile(new URL('../../supabase/migrations/20261208210000_warehouse_custody_summary.sql', import.meta.url), 'utf8'));
+  const migration = await readFile(new URL('../../supabase/migrations/20261208210000_warehouse_custody_summary.sql', import.meta.url), 'utf8');
+  await db.exec(migration);
+  // Manual installation before the client and a later migration replay agree.
+  await db.exec(migration);
 }, 20_000);
 afterAll(async () => { await db?.close(); });
 

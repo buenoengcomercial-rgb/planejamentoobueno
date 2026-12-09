@@ -1,6 +1,6 @@
 -- Read-only counters must not download signatures, photographs or attachments.
 -- Invoker security keeps the underlying warehouse_custody RLS in force.
-CREATE VIEW public.warehouse_custody_summary WITH (security_invoker = true) AS
+CREATE OR REPLACE VIEW public.warehouse_custody_summary WITH (security_invoker = true) AS
 SELECT id, project_id,
   data->>'status' AS status,
   data->>'dueDate' AS due_date,
