@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { measurementFixture } from '@/test/measurementWorkspaceFixture';
 import { createIncorporationBackup, prepareIncorporation, verifyIncorporationBackup, incorporateApprovedAdditive } from './measurementIncorporation';
-import { additiveQuantityExcesses, addMeasuredPeriod, approveMeasuredPeriod, captureMeasurement, deleteMeasuredRow, editMeasuredRow, entryFor, freezeMeasuredPeriod, monthlyLines, monthlyTotal, newMeasuredRow, pasteMeasuredRow, undoMeasuredOperation, type MeasurementActor, type MeasurementClipboard } from './measurementWorkspace';
+import { additiveQuantityExcesses, addMeasuredPeriod, approveMeasuredPeriod, captureMeasurement, deleteMeasuredRow, editMeasuredBulletin, editMeasuredRow, entryFor, freezeMeasuredPeriod, monthlyLines, monthlyTotal, newMeasuredRow, pasteMeasuredRow, undoMeasuredOperation, type MeasurementActor, type MeasurementClipboard } from './measurementWorkspace';
 import { withDetailValue } from './productionQuantityDetails';
 import { calculateMeasurementLine } from './measurementCalculations';
 import { calculateLineTotal, sumMoney } from './financialEngine';
@@ -12,6 +12,32 @@ import { monthlyExportRows } from './measurementMonthlyExport';
 const actor: MeasurementActor = { id: 'tester', name: 'Teste isolado', canEdit: true, canReview: true };
 const setup = async () => { const f = measurementFixture(); const backup = await createIncorporationBackup(f.project, f.plans, []); return { ...f, backup, plan: prepareIncorporation(backup) }; };
 describe('Medição independente', () => {
+  it('glosa apenas o excedente na medição atual e preserva histórico e saldo dos demais itens', async () => {
+    let before = (await setup()).plan.candidate;
+    before = addMeasuredPeriod(before, actor);
+    const current = before.periods.at(-1)!.id;
+    const service = before.services.find(item => item.id === 'signs')!;
+    before = editMeasuredRow(before, actor, 'm1', service.id,
+      { ...newMeasuredRow('extintores-medidos'), multiplier: service.contracted + 2 });
+    const baselineFirst = monthlyLines(before, 'm1');
+    const baselineThird = monthlyLines(before, current);
+    const baselineItem = baselineThird.find(line => line.service.id === service.id)!;
+    const edited = editMeasuredBulletin(before, actor, current, { itemGlosas: { [service.id]: -2 } });
+    expect(edited.entries).toEqual(before.entries);
+    expect(monthlyLines(edited, 'm1')).toEqual(baselineFirst);
+    const corrected = monthlyLines(edited, current);
+    const line = corrected.find(item => item.service.id === service.id)!;
+    expect(line).toMatchObject({ qty: -2, accumulated: service.contracted, balance: 0 });
+    expect(line.financial.totalPeriod).toBe(-2 * line.financial.unitPriceWithBDI);
+    expect(corrected.filter(item => item.service.id !== service.id))
+      .toEqual(baselineThird.filter(item => item.service.id !== service.id));
+    expect(() => editMeasuredBulletin(before, actor, current, { itemGlosas: { [service.id]: -3 } })).toThrow('excedente');
+    expect(() => editMeasuredBulletin(before, actor, current, { itemGlosas: { [service.id]: 2 } })).toThrow('inválida');
+    const following = addMeasuredPeriod(edited, actor);
+    expect(monthlyLines(following, following.periods.at(-1)!.id).find(item => item.service.id === service.id))
+      .toMatchObject({ qty: 0, accumulated: service.contracted });
+    expect(baselineItem.accumulated).toBe(service.contracted + 2);
+  });
   it('edita linha manual sem copiar o histórico fiscal e os demais serviços', async () => {
     const before = (await setup()).plan.candidate;
     const priorAudit = before.audit[0];

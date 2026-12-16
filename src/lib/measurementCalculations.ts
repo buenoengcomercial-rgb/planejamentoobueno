@@ -15,6 +15,7 @@ export interface MeasurementLineInput {
   quantityContracted: number;
   quantityPeriod: number;
   quantityPriorAccum: number;
+  fiscalGlosaQuantity?: number;
   unitPriceNoBDI: number;
   bdiPercent: number;
 }
@@ -38,7 +39,7 @@ export interface MeasurementLineResult {
 /** Calcula uma linha completa da planilha de medição. */
 export function calculateMeasurementLine(input: MeasurementLineInput): MeasurementLineResult {
   const qtyContracted = Math.max(0, Number(input.quantityContracted) || 0);
-  const qtyPeriod = Math.max(0, Number(input.quantityPeriod) || 0);
+  const qtyPeriod = Math.max(0, Number(input.quantityPeriod) || 0) + (input.fiscalGlosaQuantity ?? 0);
   const qtyPrior = Math.max(0, Number(input.quantityPriorAccum) || 0);
 
   const unitPriceNoBDI = trunc2(input.unitPriceNoBDI);
