@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import MeasurementContractInfo from './MeasurementContractInfo';
-import { measurementBulletin, type MeasuredBulletin, type MeasurementWorkspace } from '@/lib/measurementWorkspace';
+import { fiscalAdjustmentLabel, isFiscalAdjustmentCents, measurementBulletin, type MeasuredBulletin, type MeasurementWorkspace } from '@/lib/measurementWorkspace';
 import type { WorkspaceDraft } from '@/lib/measurementWorkspaceStore';
 import type { ContractInfo } from '@/types/project';
 
@@ -17,6 +17,7 @@ const numeric = (value: string) => value.trim() ? Number(value.replace(',', '.')
 /** Same contract form as the legacy screen; only the period-scoped save boundary differs. */
 export default function MeasurementBulletin({ workspace, measurementId, readOnly, drafts, onDraft, onCommit, registerFlush }: Props) {
   const bulletin = measurementBulletin(workspace, measurementId);
+  const [fiscalInput, setFiscalInput] = useState<string>();
   const period = workspace.periods.find(p => p.id === measurementId)!;
   const [edits, setEdits] = useState<Record<string, string>>(() => Object.fromEntries(drafts
     .filter(d => d.measurementId === measurementId && d.serviceId === bulletinDraftKey && d.rowId !== 'number')
@@ -38,6 +39,7 @@ export default function MeasurementBulletin({ workspace, measurementId, readOnly
         const patch: BulletinPatch = {};
         for (const [field, text] of Object.entries(submitted)) {
           if (field === 'projectName') patch.projectName = text;
+          else if (field === 'fiscalAdjustmentCents') patch.fiscalAdjustmentCents = Number(text);
           else patch.contract = { ...patch.contract, [field]: field === 'bdiPercent' ? numeric(text) : text };
         }
         try {
@@ -70,6 +72,8 @@ export default function MeasurementBulletin({ workspace, measurementId, readOnly
   const textContract = (field: 'contractor' | 'contracted' | 'contractNumber' | 'contractObject' | 'location' | 'budgetSource' | 'artNumber') => value(field, bulletin.contract[field]);
   const bdi = value('bdiPercent', bulletin.contract.bdiPercent);
   const number = String(period.number);
+  const fiscalValue = fiscalInput ?? edits.fiscalAdjustmentCents ?? String(bulletin.fiscalAdjustmentCents ?? 0);
+  const fiscalCents = numeric(fiscalValue);
   return <section aria-label="Boletim de medição para pagamento">
     <MeasurementContractInfo defaultOpen={false} project={{ name: value('projectName', bulletin.projectName) }}
       setProjectName={v => change('projectName', v)} onProjectNameChange={commit}
@@ -85,6 +89,26 @@ export default function MeasurementBulletin({ workspace, measurementId, readOnly
       bdiInput={bdi} setBdiInput={v => change('bdiPercent', v)} bdiPercent={numeric(bdi)}
       measurementNumber={number} setMeasurementNumber={() => undefined} measurementNumberReadOnly
       persistContractInfo={commit}/>
+    {!readOnly && <details className="px-3 py-1 text-xs">
+      <summary className="cursor-pointer text-muted-foreground">{fiscalAdjustmentLabel}</summary>
+      <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event => {
+        event.preventDefault();
+        if (!isFiscalAdjustmentCents(fiscalCents)) return;
+        change('fiscalAdjustmentCents', String(fiscalCents));
+        setFiscalInput(undefined);
+        commit();
+      }}>
+        <label className="grid gap-1">Ajuste em centavos
+          <input type="number" min={-99} max={99} step={1} required value={fiscalValue}
+            className="h-7 w-24 rounded border bg-background px-2"
+            onChange={event => setFiscalInput(event.target.value)}/>
+        </label>
+        <button className="h-7 rounded border px-2 font-medium disabled:opacity-50" type="submit"
+          disabled={!isFiscalAdjustmentCents(fiscalCents) || (fiscalCents === (bulletin.fiscalAdjustmentCents ?? 0) && edits.fiscalAdjustmentCents === undefined)}>
+          Salvar ajuste
+        </button>
+      </form>
+    </details>}
     {Object.keys(edits).length > 0 && <p role="status" className="px-3 py-1 text-xs text-amber-800">Enviando alterações do boletim à nuvem…</p>}
   </section>;
 }

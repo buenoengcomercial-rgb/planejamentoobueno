@@ -20,7 +20,7 @@ export interface MeasuredRow extends ProductionQuantityDetail {
   origin?: { logId?: string; date?: string; kind: 'daily' | 'period' | 'snapshot' | 'manual' | 'fiscal_proposal'; originalRowId?: string };
 }
 export interface MeasuredEntry { projectId: string; measurementId: string; serviceId: string; rows: MeasuredRow[] }
-export interface MeasuredBulletin { projectName: string; contract: ContractInfo; issueDate: string }
+export interface MeasuredBulletin { projectName: string; contract: ContractInfo; issueDate: string; fiscalAdjustmentCents?: number }
 export interface MeasuredPeriod {
   id: string; number: number; startDate: string; endDate: string; status: MeasurementStatus; editUnlocked?: boolean;
   originalSnapshot?: SavedMeasurement; frozen?: MonthlyLine[];
@@ -178,6 +178,18 @@ export function measurementBulletin(w: MeasurementWorkspace, id: string): Measur
   return { projectName: w.projectName, contract, issueDate: p.originalSnapshot?.issueDate ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}` };
 }
 
+export const fiscalAdjustmentLabel = 'Ajuste de conciliação fiscal';
+export const fiscalTotalLabel = 'Total fiscal do boletim';
+
+export function isFiscalAdjustmentCents(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && Math.abs(value) <= 99;
+}
+
+export function measurementFiscalTotals(w: MeasurementWorkspace, id: string, itemsTotal = monthlyTotal(w, id)) {
+  const cents = w.periods.find(p => p.id === id)?.bulletin?.fiscalAdjustmentCents ?? 0;
+  return { itemsTotal, adjustment: cents / 100, fiscalTotal: (Math.round(itemsTotal * 100) + cents) / 100 };
+}
+
 /** Header edits belong to one period and never reprice the imported contract. */
 export function editMeasuredBulletin(w: MeasurementWorkspace, actor: MeasurementActor, id: string, patch: Partial<Omit<MeasuredBulletin, 'contract'>> & { contract?: Partial<ContractInfo>; number?: number }) {
   return reviseMeasuredBulletin(w, actor, id, patch);
@@ -195,8 +207,12 @@ function reviseMeasuredBulletin(w: MeasurementWorkspace, actor: MeasurementActor
   if (!bulletin.projectName.trim()) throw new Error('Informe o nome da obra.');
   if (!Number.isFinite(bulletin.contract.bdiPercent) || bulletin.contract.bdiPercent! < 0) throw new Error('BDI inválido.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(bulletin.issueDate) || !Number.isFinite(Date.parse(bulletin.issueDate))) throw new Error('Data de emissão inválida.');
+  if (bulletin.fiscalAdjustmentCents !== undefined && !isFiscalAdjustmentCents(bulletin.fiscalAdjustmentCents))
+    throw new Error('Informe um ajuste fiscal inteiro de até 99 centavos.');
+  if (!bulletin.fiscalAdjustmentCents) delete bulletin.fiscalAdjustmentCents;
   const after = { number, bulletin };
-  const next = transactMeasurement(w, actor, `Editar boletim · ${period.number}ª medição`, draft => {
+  const label = before.bulletin.fiscalAdjustmentCents !== bulletin.fiscalAdjustmentCents ? fiscalAdjustmentLabel : 'Editar boletim';
+  const next = transactMeasurement(w, actor, `${label} · ${period.number}ª medição`, draft => {
     if (json(before) === json(after)) return;
     const p = draft.periods.find(p => p.id === id)!;
     p.bulletin = bulletin; p.number = number;
@@ -475,7 +491,7 @@ export function undoMeasuredOperation(w: MeasurementWorkspace, actor: Measuremen
   if (audit.bulletinChange) {
     const change = audit.bulletinChange, p = w.periods.find(p => p.id === change.measurementId);
     if (!p || json({ number: p.number, bulletin: measurementBulletin(w, p.id) }) !== json(change.after)) throw new Error('Há edição posterior no boletim. A restauração foi bloqueada.');
-    const next = reviseMeasuredBulletin(w, actor, p.id, { ...change.before.bulletin, number: change.before.number }, true);
+    const next = reviseMeasuredBulletin(w, actor, p.id, { ...change.before.bulletin, fiscalAdjustmentCents: change.before.bulletin.fiscalAdjustmentCents ?? 0, number: change.before.number }, true);
     if (next !== w) next.audit.at(-1)!.action = `Restaurar boletim · ${p.number}ª medição`;
     return next;
   }

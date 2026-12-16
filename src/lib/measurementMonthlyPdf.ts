@@ -1,6 +1,6 @@
 import type { jsPDF } from 'jspdf';
 import type { CellInput, RowInput } from 'jspdf-autotable';
-import { measurementBulletin, measurementStatusLabels, monthlyLines, type MeasurementWorkspace } from './measurementWorkspace';
+import { fiscalAdjustmentLabel, fiscalTotalLabel, measurementFiscalTotals, measurementBulletin, measurementStatusLabels, monthlyLines, type MeasurementWorkspace } from './measurementWorkspace';
 import { measurementPresentation } from '@/components/measurement/measurementWorkspacePresentation';
 import { withMeasurementAdditiveReferences } from './measurementAdditiveReferences';
 import type { Additive } from '@/types/project';
@@ -96,8 +96,15 @@ export async function buildMonthlyMeasurementPdf(w: MeasurementWorkspace, id: st
     [['IDENTIFICAÇÃO', 5], ['CONTRATO', 4], ['MEDIÇÃO ATUAL', 2], ['ACUMULADO', 2], ['SALDO', 2]].map(([content, colSpan], i) => ({ content, colSpan, styles: { fillColor: heads[i], textColor: ink, halign: 'center' } } as CellInput)),
     monthlyPdfColumns.map(content => ({ content, styles: { fillColor: heads[0], textColor: ink } })),
   ];
+  const fiscal = measurementFiscalTotals(w, id, t.period);
+  const foot = [totalCells(t, 'TOTAL GERAL', ink, white)];
+  if (fiscal.adjustment) {
+    for (const [label, value] of [[fiscalAdjustmentLabel, fiscal.adjustment], [fiscalTotalLabel, fiscal.fiscalTotal]] as const) {
+      foot.push([{ content: label, colSpan: 10 }, money(value), { content: '', colSpan: 4 }]);
+    }
+  }
   autoTable(doc, { startY: y, margin: { left: margin, right: margin, top: 23, bottom: 10 }, tableWidth: width, theme: 'grid', head, body,
-    foot: [totalCells(t, 'TOTAL GERAL', ink, white)], showFoot: 'lastPage', rowPageBreak: 'avoid',
+    foot, showFoot: 'lastPage', rowPageBreak: 'avoid',
     styles: { font: 'helvetica', fontSize: 5.5, cellPadding: { top: 1.4, bottom: 1.4, left: 0.7, right: 0.7 }, textColor: ink, lineColor: border, lineWidth: 0.15, valign: 'middle', halign: 'center', overflow: 'linebreak' },
     headStyles: { fontStyle: 'bold', fontSize: 5.5 }, footStyles: { fontSize: 5.5, cellPadding: 2 },
     columnStyles: Object.fromEntries(proportions.map((percent, i) => [i, { cellWidth: width * percent / 100 }])),

@@ -1,5 +1,5 @@
 import type { CellObject, WorkBook, WorkSheet, Range } from 'xlsx';
-import { measurementBulletin, measurementStatusLabels, monthlyLines, type MeasurementWorkspace } from './measurementWorkspace';
+import { fiscalAdjustmentLabel, fiscalTotalLabel, measurementFiscalTotals, measurementBulletin, measurementStatusLabels, monthlyLines, type MeasurementWorkspace } from './measurementWorkspace';
 import { measurementPresentation } from '@/components/measurement/measurementWorkspacePresentation';
 import { withMeasurementAdditiveReferences } from './measurementAdditiveReferences';
 import type { GroupNode, GroupTotals, Row } from '@/components/measurement/types';
@@ -85,7 +85,16 @@ export async function buildMonthlyMeasurementExcel(w: MeasurementWorkspace, id: 
   };
   const walk = (g: GroupNode) => { totalRow(g.totals, `${'  '.repeat(g.depth)}${g.number}  ${g.name.toUpperCase()}`, g.depth === 0 ? 'EBF2FE' : g.depth === 1 ? 'F2F6FA' : 'F8FAFC'); g.rows.forEach(service); g.children.forEach(walk); };
   groupTree.forEach(walk);
-  totalRow(totals, 'TOTAL GERAL', ink, 'FFFFFF'); blank();
+  totalRow(totals, 'TOTAL GERAL', ink, 'FFFFFF');
+  const fiscal = measurementFiscalTotals(w, id, totals.period);
+  if (fiscal.adjustment) {
+    for (const [label, value] of [[fiscalAdjustmentLabel, fiscal.adjustment], [fiscalTotalLabel, fiscal.fiscalTotal]] as const) {
+      merged(row, 0, 9, label, style('F0F6FF', true));
+      put(row, 10, value, style('F0F6FF', true, primary, 'right'), currency);
+      heights[row++] = { hpt: 18 };
+    }
+  }
+  blank();
   const bdi = w.contract?.bdiPercent ?? period.originalSnapshot?.bdiPercent ?? (totals.contractedNoBDI > 0 ? (totals.contracted / totals.contractedNoBDI - 1) * 100 : 0);
   const pct = (value: number) => totals.contracted > 0 ? value / totals.contracted : 0;
   const blocks = [[0, 4], [5, 9], [10, 14]];

@@ -1,4 +1,4 @@
-import { measurementBulletin, type MeasuredBulletin, type MeasurementAudit, type MeasurementWorkspace } from './measurementWorkspace';
+import { isFiscalAdjustmentCents, measurementBulletin, type MeasuredBulletin, type MeasurementAudit, type MeasurementWorkspace } from './measurementWorkspace';
 
 export interface MeasurementOperationalMetadata {
   version: 2;
@@ -93,8 +93,8 @@ export function measurementOperation(base: MeasurementWorkspace, candidate: Meas
       const original = measurementBulletin(base, before.id);
       const updated = measurementBulletin(candidate, after.id);
       const fields: MeasurementBulletinDelta['fields'] = [];
-      for (const field of ['projectName', 'issueDate'] as const) {
-        if (original[field] !== updated[field]) fields.push({ path: [field], before: original[field], after: updated[field] });
+      for (const field of ['projectName', 'issueDate', 'fiscalAdjustmentCents'] as const) {
+        if (original[field] !== updated[field]) fields.push({ path: [field], before: original[field] ?? null, after: updated[field] ?? null });
       }
       for (const field of new Set([...Object.keys(original.contract), ...Object.keys(updated.contract)])) {
         const key = field as keyof MeasuredBulletin['contract'];
@@ -148,7 +148,11 @@ export function applyMeasurementOperationReceipt(base: MeasurementWorkspace, rec
       paths.add(path);
       if (field.path.length === 1 && ['projectName', 'issueDate'].includes(field.path[0]) && typeof field.after === 'string')
         Object.assign(bulletin, { [field.path[0]]: field.after });
-      else if (field.path.length === 2 && field.path[0] === 'contract'
+      else if (field.path.length === 1 && field.path[0] === 'fiscalAdjustmentCents') {
+        if (field.after === null) delete bulletin.fiscalAdjustmentCents;
+        else if (isFiscalAdjustmentCents(field.after)) bulletin.fiscalAdjustmentCents = field.after;
+        else throw new Error('Ajuste fiscal inválido no recibo do boletim.');
+      } else if (field.path.length === 2 && field.path[0] === 'contract'
         && ['contractor','contracted','contractNumber','contractObject','location','budgetSource','artNumber','bdiPercent'].includes(field.path[1])) {
         if (field.after === null) delete bulletin.contract[field.path[1] as keyof MeasuredBulletin['contract']];
         else Object.assign(bulletin.contract, { [field.path[1]]: field.after });
@@ -177,6 +181,7 @@ export function applyMeasurementOperationReceipt(base: MeasurementWorkspace, rec
 
 function bulletinField(bulletin: MeasuredBulletin, path: string[]): string | number | null {
   if (path.length === 1 && ['projectName', 'issueDate'].includes(path[0])) return bulletin[path[0] as 'projectName' | 'issueDate'];
+  if (path.length === 1 && path[0] === 'fiscalAdjustmentCents') return bulletin.fiscalAdjustmentCents ?? null;
   if (path.length === 2 && path[0] === 'contract') return bulletin.contract[path[1] as keyof MeasuredBulletin['contract']] ?? null;
   throw new Error('Campo do boletim inválido.');
 }

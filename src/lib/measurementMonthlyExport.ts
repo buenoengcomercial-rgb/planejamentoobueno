@@ -1,4 +1,4 @@
-import { measurementBulletin, measurementStatusLabels, monthlyLines, monthlyTotal, type MeasurementWorkspace } from './measurementWorkspace';
+import { fiscalAdjustmentLabel, fiscalTotalLabel, measurementFiscalTotals, measurementBulletin, measurementStatusLabels, monthlyLines, type MeasurementWorkspace } from './measurementWorkspace';
 import { fmtDateBR } from '@/components/measurement/measurementFormat';
 import type { MonthlyPdfOptions } from './measurementMonthlyPdf';
 
@@ -26,7 +26,12 @@ export function monthlyExportRows(w: MeasurementWorkspace, id: string): (string 
     if (path !== l.service.path) { path = l.service.path; rows.push(['', path]); }
     rows.push([l.service.item, l.service.description, l.service.unit, l.service.contracted, l.qty, l.financial.unitPriceNoBDI, l.financial.unitPriceWithBDI, l.financial.totalPeriod, l.accumulated, l.financial.totalAccumulated, l.balance, l.financial.totalBalance]);
   }
-  rows.push(['', 'TOTAL DA MEDIÇÃO', '', '', '', '', '', monthlyTotal(w, id)]);
+  const totals = measurementFiscalTotals(w, id);
+  rows.push(['', 'TOTAL DA MEDIÇÃO', '', '', '', '', '', totals.itemsTotal]);
+  if (totals.adjustment) {
+    rows.push(['', fiscalAdjustmentLabel, '', '', '', '', '', totals.adjustment]);
+    rows.push(['', fiscalTotalLabel, '', '', '', '', '', totals.fiscalTotal]);
+  }
   return rows;
 }
 export async function exportMonthlyMeasurement(w: MeasurementWorkspace, id: string, format: 'xlsx' | 'pdf', options: MonthlyPdfOptions = {}) {

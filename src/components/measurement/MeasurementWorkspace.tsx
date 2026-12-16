@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { FileCheck2, Plus } from 'lucide-react';
 import ProductionQuantityDetails, { QuantityEntryInput } from '@/components/ProductionQuantityDetails';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { addMeasuredPeriod, captureMeasurement, deleteMeasuredRow, editMeasuredRow, editMeasuredBulletin, entryFor, fiscalSubmissionCurrent, isPeriodLocked, measurementBulletin, monthlyLines, newMeasuredRow, pasteMeasuredRow, sourceFields, transactMeasurement, undoMeasuredOperation, freezeMeasuredPeriod, type Destination, type MeasurementActor, type MeasurementClipboard, type MeasurementWorkspace as Workspace } from '@/lib/measurementWorkspace';
+import { addMeasuredPeriod, captureMeasurement, deleteMeasuredRow, editMeasuredRow, editMeasuredBulletin, entryFor, fiscalSubmissionCurrent, isPeriodLocked, fiscalAdjustmentLabel, fiscalTotalLabel, measurementBulletin, measurementFiscalTotals, monthlyLines, newMeasuredRow, pasteMeasuredRow, sourceFields, transactMeasurement, undoMeasuredOperation, freezeMeasuredPeriod, type Destination, type MeasurementActor, type MeasurementClipboard, type MeasurementWorkspace as Workspace } from '@/lib/measurementWorkspace';
 import { MeasurementCommitRejectedError, type MeasurementRepository, type WorkspaceDraft } from '@/lib/measurementWorkspaceStore';
 import type { IncorporationBackup } from '@/lib/measurementIncorporation';
 import { prepareIncorporation, incorporateApprovedAdditive, additiveIncorporationPeriodBlock, pendingAdditiveIncorporationCount } from '@/lib/measurementIncorporation';
@@ -59,7 +59,8 @@ function confirmedRowDraft(workspace: Workspace, draft: WorkspaceDraft): boolean
     if (draft.rowId === 'number') return String(period.number) === String(draft.changes.value);
     const bulletin = measurementBulletin(workspace, draft.measurementId);
     const saved = draft.rowId === 'projectName' ? bulletin.projectName
-      : draft.rowId === 'bdiPercent' ? bulletin.contract.bdiPercent
+      : draft.rowId === 'fiscalAdjustmentCents' ? bulletin.fiscalAdjustmentCents ?? 0
+        : draft.rowId === 'bdiPercent' ? bulletin.contract.bdiPercent
         : bulletin.contract[draft.rowId as keyof typeof bulletin.contract];
     return saved !== undefined && String(saved) === String(draft.changes.value);
   }
@@ -1619,6 +1620,7 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
   const locked = !actor.canEdit || !period || isPeriodLocked(period);
   const quantityLocked = locked;
   const { presentation, allTotals } = calculatedPresentation;
+  const fiscalTotals = period && measurementFiscalTotals(workspace, period.id, allTotals.period);
   const percentage = (value: number) => allTotals.contracted > 0 ? value / allTotals.contracted * 100 : 0;
   const summaryTotals = { ...allTotals, pctPeriod: percentage(allTotals.period), pctAccum: percentage(allTotals.accum), pctBalance: percentage(allTotals.balance) };
   const summaryBdi = workspace.contract?.bdiPercent ?? period?.originalSnapshot?.bdiPercent ?? (allTotals.contractedNoBDI > 0 ? (allTotals.contracted / allTotals.contractedNoBDI - 1) * 100 : 0);
@@ -1702,7 +1704,9 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
   const pageHeader = <>
     <MeasurementHeader compact onExportXLSX={() => { void (async () => { if (await flushConfirmedEdits() && current.current) await exportMonthlyMeasurement(current.current, active, 'xlsx', { forecastTotal: forecast?.value ?? null, approvedAdditives }); })().catch(e => setError(e.message)); }} onPrint={() => { void (async () => { if (await flushConfirmedEdits() && current.current) await exportMonthlyMeasurement(current.current, active, 'pdf', { forecastTotal: forecast?.value ?? null, approvedAdditives }); })().catch(e => setError(e.message)); }} showHistory={false} onOpenHistory={() => undefined}/>
     <section className="rounded border border-border bg-card p-2">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"><strong>{workspace.projectName}</strong><div className="flex flex-wrap items-center gap-4"><span>Valor desta medição: <strong data-testid="monthly-value">{period ? fmtBRL(allTotals.period) : '—'}</strong></span><div className="flex flex-col items-end">{repository.savedLabel === 'Salvo na nuvem'
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"><strong>{workspace.projectName}</strong><div className="flex flex-wrap items-center gap-4"><span>{fiscalTotals?.adjustment ? fiscalTotalLabel : 'Valor desta medição'}: <strong data-testid="monthly-value">{fiscalTotals ? fmtBRL(fiscalTotals.fiscalTotal) : '—'}</strong>
+        {fiscalTotals?.adjustment ? <small className="block text-muted-foreground">Itens {fmtBRL(fiscalTotals.itemsTotal)} · {fiscalAdjustmentLabel} {fmtBRL(fiscalTotals.adjustment)}</small> : null}
+      </span><div className="flex flex-col items-end">{repository.savedLabel === 'Salvo na nuvem'
         ? <div role="status"><SaveStatusIndicator status={cloudStatus} cloudReadStatus={cloudReadStatus} confirmedAt={confirmedAt} lastCheckedAt={realtime.lastCheckedAt} projectId={workspace.projectId} live={online && !readFailed && !cachedBase && realtime.connected}/>{online && (readFailed || cachedBase) && !saving && <div className="mt-1 text-[10px] text-amber-800">{cachedBase && <span>Cópia local preservada. </span>}{cloudReadFailure && <span>{cloudReadFailure} </span>}<button disabled={recovery || realtime.checking || !!bufferedDetail.current || detailQueue.current.length > 0 || writingDrafts.current > 0} className="underline disabled:opacity-50" onClick={() => realtime.available ? realtime.retry() : (setLoading(true), setLoadAttempt(attempt => attempt + 1))}>Tentar consultar novamente</button></div>}</div>
         : <span role="status" className={recovery || saving || status !== 'Confirmado' ? 'text-amber-700' : 'text-emerald-700'}>{status === 'Confirmado' ? 'Salvo neste navegador' : status}</span>}{recovery && <button className="text-[10px] text-amber-800 underline" onClick={() => void retryPendingSave()}>Tentar salvar</button>}{recoverableFiscalProposal && <button disabled={saving} className="text-[10px] text-amber-800 underline disabled:opacity-50" onClick={() => void archiveUnconfirmedFiscalProposal()}>Arquivar proposta fiscal não confirmada</button>}</div></div></div>
       <div className="flex flex-wrap items-center gap-2"><label className="text-[11px] font-semibold uppercase text-muted-foreground" htmlFor="measurement-period">Medições</label><select id="measurement-period" aria-label="Medição selecionada" value={active} className="h-8 rounded-md border border-primary bg-primary px-2.5 text-xs font-medium text-primary-foreground" disabled={!!destination} onChange={e => {
@@ -1849,7 +1853,7 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
           await draftWritten.catch(() => undefined);
           for (const field of fields) {
             const key = draftKey(active, bulletinDraftKey, field);
-            const value = field === 'projectName' ? patch.projectName : patch.contract?.[field as keyof NonNullable<typeof patch.contract>];
+            const value = field === 'projectName' || field === 'fiscalAdjustmentCents' ? patch[field] : patch.contract?.[field as keyof NonNullable<typeof patch.contract>];
             if (String(draftChanges.current.get(key)?.value) !== String(value)) continue;
             await repository.clearDraft(active, bulletinDraftKey, field);
             draftChanges.current.delete(key);
