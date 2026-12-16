@@ -151,6 +151,23 @@ describe('PDF do cronograma oficial', () => {
     expect(content).not.toMatch(/Hidrantes|2\.1\.1|Montagem do sistema|novembro/);
   });
 
+  it('imprime percentuais do valor do capítulo, com execução e saldo no mesmo mês', async () => {
+    const input = inputForPdf();
+    const first = input.monthlyRows.get('partial')!;
+    const second = input.monthlyRows.get('complete')!;
+    first.contractedValue = 1000;
+    first.planned = { '2026-09': { quantity: 5, value: 500 } };
+    second.contractedValue = 3000;
+    second.measured = { '2026-09': { quantity: 10, value: 3000 } };
+    input.monthlyRows.get('unscheduled')!.contractedValue = 1000;
+    const doc = await buildSchedulePdfDocument({ ...input, byChapter: true });
+    const [content] = pageContents(doc);
+    expect(content).toContain('Percentuais mensais sobre o valor contratado de cada capítulo');
+    expect(content).toContain('(70,00%) Tj');
+    expect(content).toContain('(10,00%) Tj');
+    expect(doc.getNumberOfPages()).toBe(1);
+  });
+
   it('informa quando não há atividades para exportar', async () => {
     const input = inputForPdf();
     await expect(buildSchedulePdfDocument({ ...input, project: { ...project, phases: [], contractInfo: undefined } }))
