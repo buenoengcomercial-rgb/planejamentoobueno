@@ -205,7 +205,7 @@ export default function MonthlyExecutionSchedule({
         <select className="rounded border bg-background p-2" value={cutoff ?? ''} disabled={checking || !!proposal}
           onChange={event => setMeasurementCutoff(event.target.value ? Number(event.target.value) : undefined)}>
           <option value="">Classificação automática</option>
-          {measurement.periods.map(period => <option key={period.id} value={period.number}>${period.number}ª medição</option>)}
+          {measurement.periods.map(period => <option key={period.id} value={period.number}>{period.number}ª medição</option>)}
         </select>
       </label>}
       {mode === 'physicalFinancial' && commitMonthlySchedule && measurement && additives && cutoff && <label className="flex items-center gap-2 text-sm">
