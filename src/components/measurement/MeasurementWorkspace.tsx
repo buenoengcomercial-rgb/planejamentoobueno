@@ -1960,6 +1960,18 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
      <Dialog open={datedOpen} onOpenChange={setDatedOpen}><DialogContent className="max-w-3xl">
        <DialogTitle>Programação por competência</DialogTitle>
        <DialogDescription>As parcelas são lançadas nos rascunhos conforme as datas de cada medição. As quatro primeiras medições servem de base.</DialogDescription>
+       <label className="text-sm">Arquivo de programação
+         <input type="file" accept=".json,application/json" className="mt-1 block w-full" disabled={!!commandInFlight}
+           onChange={event => {
+             const file = event.target.files?.[0];
+             if (!file) return;
+             void file.text().then(text => {
+               setDatedInput(text);
+               setDatedPreview(null);
+               setError('');
+             }).catch(() => setError('Não foi possível abrir o arquivo de programação.'));
+           }} />
+       </label>
        <label className="text-sm">Programação em JSON
          <textarea className="mt-1 block min-h-20 w-full rounded border p-2" value={datedInput} disabled={!!commandInFlight}
            onChange={event => { setDatedInput(event.target.value); setDatedPreview(null); }} />
