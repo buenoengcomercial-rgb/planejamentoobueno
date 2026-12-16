@@ -21,12 +21,13 @@ interface SchedulePdfInput {
 }
 
 const money = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const monthsPerPage = 9;
 const margin = 10;
 const rowFontSize = 9;
-const codeWidth = 17;
-const progressWidth = 19;
-const minimumMonthWidth = 21;
+const codeWidth = 15;
+const progressWidth = 16;
+const preferredMonthWidth = 21;
+const monthPadding = 0.7;
+const minimumMonthFont = 7;
 
 function shortActivityName(doc: jsPDF, name: string, width: number): string {
   const lines: string[] = doc.splitTextToSize(name.replace(/\s+/g, ' ').trim(), width);
@@ -115,7 +116,27 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
   const { groups, months, measurementValues, numbers } = buildSchedulePdfData(input);
   if (!groups.length) throw new Error('O cronograma está sem atividades para exportar.');
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-  const doc = new jsPDF({ orientation: 'landscape', format: 'a4', compress: true });
+  const monthHeaders = months.map(month => {
+    const periods = input.measurementPeriodValues?.[month] ?? [];
+    return [
+      ...monthlyPeriodLabel(month).split('/'),
+      ...(measurementValues[month] === undefined ? [] : [money.format(measurementValues[month])]),
+      ...(periods.length > 1 ? periods.map(period => `${period.number}ª: ${money.format(period.value)}${period.draft ? '*' : ''}`) : []),
+    ];
+  });
+  const fixedWidth = byChapter ? 0 : codeWidth + progressWidth;
+  const minimumDescriptionWidth = byChapter ? 58 : 44;
+  const pageOptions = { orientation: 'landscape', unit: 'mm', compress: true } as const;
+  const a4 = new jsPDF({ ...pageOptions, format: 'a4' });
+  a4.setFont('helvetica', 'bold').setFontSize(minimumMonthFont);
+  const minimumMonthWidths = monthHeaders.map(lines => lines.reduce((widest, line) =>
+    Math.max(widest, a4.getTextWidth(line) + 2 * monthPadding + 0.2), 14));
+  const minimumCalendarWidth = minimumMonthWidths.reduce((total, column) => total + column, 0);
+  const requiredWidth = Math.ceil(2 * margin + fixedWidth + minimumDescriptionWidth + minimumCalendarWidth);
+  const doc = requiredWidth <= 297 ? a4 : new jsPDF({
+    ...pageOptions,
+    format: requiredWidth <= 420 ? 'a3' : [requiredWidth, 297],
+  });
   const reportName = byChapter ? 'Cronograma por capítulos' : 'Cronograma da obra';
   doc.setProperties({ title: `${reportName} - ${project.name}` });
   doc.setLineHeightFactor(1.1);
@@ -137,8 +158,6 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
   const legendY = 18 + titleLines.length * 6 + metadataLines.length * 4;
   const tableTop = legendY + 6;
   const period = months.length ? [months[0], ...(months.length > 1 ? [months.at(-1)!] : [])].map(monthlyPeriodLabel).join(' a ') : '';
-  const blocks = Array.from({ length: Math.max(1, Math.ceil(months.length / monthsPerPage)) },
-    (_, index) => months.slice(index * monthsPerPage, (index + 1) * monthsPerPage));
   type Portions = Pick<typeof groups[number]['rows'][number], 'measured' | 'planned'>;
   const chapters = new Map<string, Portions & { title: string }>();
   if (byChapter) for (const group of groups) {
@@ -170,84 +189,86 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
       doc.text('* valor em minuta, sujeito a conferência fiscal', margin + 184, legendY);
   }
 
-  blocks.forEach((block, index) => {
-    if (index) doc.addPage();
-    const leadingColumns = byChapter ? 1 : 3;
-    const calendarWidth = blocks[0].length * minimumMonthWidth;
-    const descriptions = width - calendarWidth - (byChapter ? 0 : codeWidth + progressWidth);
-    const monthWidth = block.length ? calendarWidth / block.length : 0;
-    const body: CellInput[][] = [];
-    const portions = new Map<number, Portions>();
-    function addRow(labels: CellInput[], row: Portions) {
-      portions.set(body.length, row);
-      body.push([...labels, ...block.map(month => ({ content: '', styles: {
-        minCellHeight: row.measured.has(month) && row.planned.has(month) ? 12 : 0,
-      } }))]);
-    }
-    doc.setFont('helvetica', 'normal').setFontSize(rowFontSize);
-    if (byChapter) {
-      for (const chapter of chapters.values()) addRow([{ content: chapter.title, styles: { fontStyle: 'bold' } }], chapter);
-    } else {
-      for (const group of groups) {
-        const rows = group.rows.filter(row => row.measured.size || row.planned.size
-          ? block.some(month => row.measured.has(month) || row.planned.has(month))
-          : index === 0);
-        if (!rows.length) continue;
-        body.push([{ content: group.title, colSpan: leadingColumns + block.length,
-          styles: { fillColor: '#e2e8f0', fontStyle: 'bold', halign: 'left' } }]);
-        for (const row of rows) {
-          const name = shortActivityName(doc, row.name, descriptions - 4);
-          addRow([row.code || '—', row.note ? `${name}\n${row.note}` : name, monthlyPercentage(row.progress / 100)], row);
-        }
+  const leadingColumns = byChapter ? 1 : 3;
+  const preferredCalendarWidth = minimumMonthWidths.reduce((total, column) => total + Math.max(column, preferredMonthWidth), 0);
+  const calendarWidth = Math.min(preferredCalendarWidth, width - fixedWidth - minimumDescriptionWidth);
+  const descriptions = width - calendarWidth - fixedWidth;
+  const growth = preferredCalendarWidth === minimumCalendarWidth ? 0
+    : (calendarWidth - minimumCalendarWidth) / (preferredCalendarWidth - minimumCalendarWidth);
+  const monthWidths = minimumMonthWidths.map(column => column + growth * Math.max(0, preferredMonthWidth - column));
+  doc.setFont('helvetica', 'bold').setFontSize(rowFontSize);
+  const monthFonts = monthHeaders.map((lines, index) => {
+    const widest = lines.reduce((max, line) => Math.max(max, doc.getTextWidth(line)), 1);
+    return Math.min(rowFontSize, rowFontSize * (monthWidths[index] - 2 * monthPadding - 0.2) / widest);
+  });
+  const body: CellInput[][] = [];
+  const portions = new Map<number, Portions>();
+  function addRow(labels: CellInput[], row: Portions) {
+    portions.set(body.length, row);
+    body.push([...labels, ...months.map(month => ({ content: '', styles: {
+      minCellHeight: row.measured.has(month) && row.planned.has(month) ? 12 : 0,
+    } }))]);
+  }
+  doc.setFont('helvetica', 'normal').setFontSize(rowFontSize);
+  if (byChapter) {
+    for (const chapter of chapters.values()) addRow([{ content: chapter.title, styles: { fontStyle: 'bold' } }], chapter);
+  } else {
+    for (const group of groups) {
+      body.push([{ content: group.title, colSpan: leadingColumns + months.length,
+        styles: { fillColor: '#e2e8f0', fontStyle: 'bold', halign: 'left' } }]);
+      for (const row of group.rows) {
+        const name = shortActivityName(doc, row.name, descriptions - 4);
+        addRow([row.code || '—', row.note ? `${name}\n${row.note}` : name, monthlyPercentage(row.progress / 100)], row);
       }
     }
-    if (!body.length) body.push([{ content: 'Nenhuma atividade com parcela nestes meses.', colSpan: leadingColumns + block.length }]);
-    autoTable(doc, {
-      theme: 'grid',
-      head: [[
-        ...(byChapter ? ['Capítulo'] : ['EAP', 'Atividade', 'Execução\n(%)']),
-        ...block.map<CellInput>(month => ({
-          content: `${monthlyPeriodLabel(month).replace('/', '\n')}${measurementValues[month] === undefined ? '' : `\n${money.format(measurementValues[month])}`}${(input.measurementPeriodValues?.[month]?.length ?? 0) > 1
-            ? `\n${input.measurementPeriodValues![month].map(period => `${period.number}ª: ${money.format(period.value)}${period.draft ? '*' : ''}`).join('\n')}` : ''}`,
-          styles: { halign: 'center', cellPadding: { top: 1.4, bottom: 1.4, left: 0.8, right: 0.8 } },
-        })),
-      ]],
-      body,
-      margin: { top: tableTop, bottom: 14, left: margin, right: margin },
-      showHead: 'everyPage',
-      rowPageBreak: 'avoid',
-      styles: { font: 'helvetica', fontSize: rowFontSize, cellPadding: { top: 1.4, bottom: 1.4, left: 2, right: 2 },
-        textColor: '#0f172a', lineColor: '#e2e8f0',
-        valign: 'middle', overflow: 'linebreak' },
-      headStyles: { fillColor: '#334155', textColor: '#ffffff' },
-      columnStyles: {
-        ...(byChapter ? { 0: { cellWidth: descriptions } } : {
-          0: { cellWidth: codeWidth, cellPadding: { top: 1.4, bottom: 1.4, left: 1.4, right: 1.4 } },
-          1: { cellWidth: descriptions }, 2: { cellWidth: progressWidth, halign: 'right' as const },
-        }),
-        ...Object.fromEntries(block.map((_, column) => [column + leadingColumns, { cellWidth: monthWidth, halign: 'center' }])),
-      },
-      willDrawPage: drawHeader,
-      didDrawCell: ({ section, column, row, cell }) => {
-        const month = block[column.index - leadingColumns];
-        const task = portions.get(row.index);
-        if (section !== 'body' || !month || !task) return;
-        const measured = task.measured.get(month);
-        const planned = task.planned.get(month);
-        const bars = [
-          { text: measured, fill: '#bbf7d0', ink: '#14532d' },
-          { text: planned, fill: '#dbeafe', ink: '#1e3a8a' },
-        ].filter(bar => bar.text !== undefined);
-        bars.forEach((bar, order) => {
-          const center = cell.y + cell.height / 2 + (order - (bars.length - 1) / 2) * 5;
-          doc.setFillColor(bar.fill).roundedRect(cell.x + 1, center - 2, cell.width - 2, 4, 0.8, 0.8, 'F');
-          if (bar.text) {
-            doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(bar.ink);
-            doc.text(bar.text, cell.x + cell.width / 2, center, { align: 'center', baseline: 'middle' });
-          }
-        });
-      },
-    });
+  }
+  autoTable(doc, {
+    theme: 'grid',
+    tableWidth: width,
+    head: [[
+      ...(byChapter ? ['Capítulo'] : ['EAP', 'Atividade', 'Execução\n(%)']),
+      ...monthHeaders.map<CellInput>((lines, index) => ({
+        content: lines.join('\n'),
+        styles: { halign: 'center', fontSize: monthFonts[index],
+          cellPadding: { top: 1.2, bottom: 1.2, left: monthPadding, right: monthPadding } },
+      })),
+    ]],
+    body,
+    margin: { top: tableTop, bottom: 14, left: margin, right: margin },
+    showHead: 'everyPage',
+    rowPageBreak: 'avoid',
+    styles: { font: 'helvetica', fontSize: rowFontSize, cellPadding: { top: 1.4, bottom: 1.4, left: 2, right: 2 },
+      textColor: '#0f172a', lineColor: '#e2e8f0',
+      valign: 'middle', overflow: 'linebreak' },
+    headStyles: { fillColor: '#334155', textColor: '#ffffff' },
+    columnStyles: {
+      ...(byChapter ? { 0: { cellWidth: descriptions } } : {
+        0: { cellWidth: codeWidth, cellPadding: { top: 1.4, bottom: 1.4, left: 1.4, right: 1.4 } },
+        1: { cellWidth: descriptions }, 2: { cellWidth: progressWidth, halign: 'right' as const },
+      }),
+      ...Object.fromEntries(months.map((_, column) => [column + leadingColumns, { cellWidth: monthWidths[column], halign: 'center' }])),
+    },
+    willDrawPage: drawHeader,
+    didDrawCell: ({ section, column, row, cell }) => {
+      const monthIndex = column.index - leadingColumns;
+      const month = months[monthIndex];
+      const task = portions.get(row.index);
+      if (section !== 'body' || !month || !task) return;
+      const measured = task.measured.get(month);
+      const planned = task.planned.get(month);
+      const bars = [
+        { text: measured, fill: '#bbf7d0', ink: '#14532d' },
+        { text: planned, fill: '#dbeafe', ink: '#1e3a8a' },
+      ].filter(bar => bar.text !== undefined);
+      bars.forEach((bar, order) => {
+        const center = cell.y + cell.height / 2 + (order - (bars.length - 1) / 2) * 5;
+        doc.setFillColor(bar.fill).roundedRect(cell.x + 1, center - 2, cell.width - 2, 4, 0.8, 0.8, 'F');
+        if (bar.text) {
+          doc.setFont('helvetica', 'normal').setFontSize(monthFonts[monthIndex]).setTextColor(bar.ink);
+          doc.text(bar.text, cell.x + cell.width / 2, center, { align: 'center', baseline: 'middle' });
+        }
+      });
+    },
   });
   const pageCount = doc.getNumberOfPages();
   for (let page = 1; page <= pageCount; page++) {
