@@ -7,10 +7,10 @@ import { operationalEndDate, parseScheduleDate, scheduleWorkdayWeight } from './
 import { roundQuantity, type MonthlyAllocations } from './physicalFinancialSchedule';
 
 const EPSILON = 1e-8;
-type MonthlyWork = { allocations: MonthlyAllocations; balance: number };
+type MonthlyWork = { allocations: MonthlyAllocations; balance: number; earliest?: string };
 export type MonthlyWorkPlans = ReadonlyMap<string, MonthlyWork>;
 
-export function rescheduleMonthlyGraph(project: Project, plans: MonthlyWorkPlans, editedId: string, now: string, completedIds = new Set<string>()) {
+export function rescheduleMonthlyGraph(project: Project, plans: MonthlyWorkPlans, edit: string | ReadonlySet<string>, now: string, completedIds = new Set<string>()) {
   const calendar = project.scheduleCalendar;
   if (!calendar) throw Error('Configure o calendário da obra antes de programar as parcelas.');
   const axis = releaseAxis(project);
@@ -19,6 +19,7 @@ export function rescheduleMonthlyGraph(project: Project, plans: MonthlyWorkPlans
   const visiting = new Set<string>();
   const affected = new Set<string>();
   const allocations = new Map<string, MonthlyAllocations>();
+  const edited = typeof edit === 'string' ? new Set([edit]) : edit;
 
   function resolve(id: string): Task {
     const done = result.get(id);
@@ -33,7 +34,7 @@ export function rescheduleMonthlyGraph(project: Project, plans: MonthlyWorkPlans
     visiting.add(id);
     const edges = task.dependencyDetails ?? task.dependencies.map(taskId => ({ taskId, type: 'TI' as const, lag: 0 }));
     const predecessors = edges.map(edge => ({ edge, task: resolve(edge.taskId) }));
-    if (id !== editedId && !predecessors.some(pred => affected.has(pred.task.id))) {
+    if (!edited.has(id) && !predecessors.some(pred => affected.has(pred.task.id))) {
       visiting.delete(id);
       result.set(id, task);
       return task;
@@ -44,7 +45,7 @@ export function rescheduleMonthlyGraph(project: Project, plans: MonthlyWorkPlans
     const duration = op?.duration ?? task.duration;
     const baseStart = op?.monthlyOriginalStart ?? op?.startDate ?? task.startDate;
     const floor = task.scheduleDisplayKind === 'release' && predecessors.length ? -Infinity
-      : axis.at(id === editedId ? (work ? now : baseStart) : baseStart);
+      : axis.at(edited.has(id) ? (work ? (work.earliest && work.earliest > now ? work.earliest : now) : baseStart) : baseStart);
     let start = floor;
     let finish = -Infinity;
     for (const pred of predecessors) {
@@ -90,7 +91,7 @@ export function rescheduleMonthlyGraph(project: Project, plans: MonthlyWorkPlans
         reason: op?.reason ?? 'Programação mensal do cronograma',
         approvedAt: op?.approvedAt ?? now,
         monthlySegments: segments.length ? segments : undefined,
-        monthlyOriginalStart: id === editedId && !work ? undefined : baseStart,
+        monthlyOriginalStart: edited.has(id) && !work ? undefined : baseStart,
       }
       : op;
     const next = change ? { ...task, startDate: first, duration, operationalReschedule } : task;

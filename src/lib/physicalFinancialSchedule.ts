@@ -8,6 +8,7 @@ import { executionMonth } from './monthlyExecution';
 import { detailPartial } from './productionQuantityDetails';
 import { operationalEndDate, parseScheduleDate, scheduleDateISO, scheduleWorkdayWeight } from './scheduleCalendar';
 import { flattenTaskTree } from './taskTree';
+import { scheduleMeasurementTreatment, scheduleObservedDetail } from './scheduleMeasurementBasis';
 
 export const MONTHLY_EPSILON = 1e-8;
 export type MonthlyAllocations = Record<string, number>;
@@ -51,7 +52,7 @@ function suggest(task: Task, balance: number, calendar: Project['scheduleCalenda
   }));
 }
 
-function measuredCells(workspace: MeasurementWorkspace, calendar: NonNullable<Project['scheduleCalendar']>) {
+function measuredCells(workspace: MeasurementWorkspace, calendar: NonNullable<Project['scheduleCalendar']>, cutoff?: number) {
   const actual = new Map<string, Record<string, Cell>>();
   const entries = new Map(workspace.entries.map(entry => [JSON.stringify([entry.measurementId, entry.serviceId]), entry.rows]));
   for (const period of workspace.periods) {
@@ -60,10 +61,10 @@ function measuredCells(workspace: MeasurementWorkspace, calendar: NonNullable<Pr
     const reference = period.number >= 3 ? measurementReferenceDate(period.endDate, calendar, period.startDate) : undefined;
     for (const line of monthlyLines(workspace, period.id)) {
       if (!line.qty) continue;
-      const fiscalDraft = period.status === 'draft' || period.status === 'generated';
+      const treatment = scheduleMeasurementTreatment(period, cutoff);
       const rows = (entries.get(JSON.stringify([period.id, line.service.id])) ?? [])
-        .filter(row => !fiscalDraft || row.origin?.kind !== 'fiscal_proposal');
-      const observedQty = fiscalDraft ? rows.reduce((sum, row) => sum + detailPartial(row), 0) : line.qty;
+        .filter(row => scheduleObservedDetail(row, treatment));
+      const observedQty = treatment === 'measured' ? line.qty : rows.reduce((sum, row) => sum + detailPartial(row), 0);
       if (!observedQty) continue;
       const cells = actual.get(line.service.id) ?? {};
       actual.set(line.service.id, cells);
@@ -107,15 +108,17 @@ function measuredCells(workspace: MeasurementWorkspace, calendar: NonNullable<Pr
   return actual;
 }
 
-function fiscalDraftAllocations(workspace: MeasurementWorkspace) {
+function fiscalDraftAllocations(workspace: MeasurementWorkspace, cutoff?: number) {
   const planned = new Map<string, MonthlyAllocations>();
   const periods = new Map(workspace.periods.map(period => [period.id, period]));
   for (const entry of workspace.entries) {
     const period = periods.get(entry.measurementId);
     if (!period || period.status !== 'draft' && period.status !== 'generated') continue;
+    const treatment = scheduleMeasurementTreatment(period, cutoff);
+    if (treatment === 'measured') continue;
     const month = executionMonth(period.endDate);
     if (!month) continue;
-    const amount = entry.rows.filter(row => row.origin?.kind === 'fiscal_proposal')
+    const amount = entry.rows.filter(row => !scheduleObservedDetail(row, treatment))
       .reduce((sum, row) => sum + detailPartial(row), 0);
     if (!amount) continue;
     const allocations = planned.get(entry.serviceId) ?? {};
@@ -181,8 +184,9 @@ export function buildPhysicalFinancialSchedule(project: Project, workspace: Meas
     services.set(service.id, service);
     if (service.sourceTaskId) services.set(service.sourceTaskId, service);
   });
-  const actual = workspace ? measuredCells(workspace, calendar) : new Map<string, Record<string, Cell>>();
-  const fiscalDrafts = workspace ? fiscalDraftAllocations(workspace) : new Map<string, MonthlyAllocations>();
+  const cutoff = project.uiState?.ganttMeasurementCutoff;
+  const actual = workspace ? measuredCells(workspace, calendar, cutoff) : new Map<string, Record<string, Cell>>();
+  const fiscalDrafts = workspace ? fiscalDraftAllocations(workspace, cutoff) : new Map<string, MonthlyAllocations>();
   if (!workspace) for (const period of project.measurements ?? []) {
     const month = executionMonth(period.endDate);
     if (!month) continue;
@@ -206,25 +210,29 @@ export function buildPhysicalFinancialSchedule(project: Project, workspace: Meas
       : item?.unitPriceWithBDI ?? service?.priceWithBDI ?? task.unitPrice ?? 0;
     const measured = actual.get(service?.id ?? task.id) ?? {};
     const totalMeasured = Object.values(measured).reduce((sum, cell) => sum + cell.quantity, 0);
-    const known = Math.max(totalMeasured, task.executedQuantityTotal ?? 0, task.percentComplete >= 100 ? task.quantityContracted ?? quantity : 0);
+    const known = cutoff !== undefined && service ? totalMeasured
+      : Math.max(totalMeasured, task.executedQuantityTotal ?? 0, task.percentComplete >= 100 ? task.quantityContracted ?? quantity : 0);
     const balance = roundQuantity(Math.max(0, quantity - known));
     const saved = project.monthlySchedule?.[task.id];
     const savedTotal = saved ? Object.values(saved.allocations).reduce((sum, amount) => sum + amount, 0) : 0;
     const exceeds = savedTotal > balance + MONTHLY_EPSILON;
     let remaining = balance;
-    const fiscalDraft = fiscalDrafts.get(service?.id ?? task.id);
-    const allocations = fiscalDraft ?? (saved ? (exceeds ? Object.fromEntries(Object.entries(saved.allocations).sort().reverse().flatMap(([month, amount]) => {
+    const draft = fiscalDrafts.get(service?.id ?? task.id);
+    const fiscalDraft = cutoff === undefined || !saved ? draft : undefined;
+    const sourceAllocations = fiscalDraft ?? saved?.allocations;
+    const needsCap = sourceAllocations && (exceeds || cutoff !== undefined && !!fiscalDraft);
+    const allocations = sourceAllocations ? (needsCap ? Object.fromEntries(Object.entries(sourceAllocations).sort().reverse().flatMap(([month, amount]) => {
       const quantity = roundQuantity(Math.min(remaining, amount));
       remaining = roundQuantity(remaining - quantity);
       return quantity > 0 ? [[month, quantity]] : [];
-    })) : saved.allocations) : suggest(task, balance, calendar));
+    })) : sourceAllocations) : suggest(task, balance, calendar);
     const distributed = roundQuantity(Object.values(allocations).reduce((sum, amount) => sum + amount, 0));
     const planned = Object.fromEntries(Object.entries(allocations).sort().map(([month, amount]) => [month, { quantity: amount, value: calculateLineTotal(price, amount) }]));
     return [{
       id: task.id, phaseId: phase.id, code: task.contractItem ?? item?.item ?? service?.item ?? '',
       name: task.name, unit: task.unit ?? item?.unit ?? service?.unit ?? '',
       quantity, contractedValue: calculateLineTotal(price, quantity), balance, measured, planned, allocations,
-      manual: !!saved || !!fiscalDraft, fiscalDraft: !!fiscalDraft, exceeds,
+      manual: !!saved || !!fiscalDraft, fiscalDraft: cutoff === undefined && !!fiscalDraft, exceeds,
       unallocated: roundQuantity(Math.max(0, balance - distributed)),
       discrepancy: roundQuantity(Math.max(0, known - totalMeasured)), excessMeasured: totalMeasured > quantity + MONTHLY_EPSILON,
     }];

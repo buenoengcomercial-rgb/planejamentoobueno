@@ -405,6 +405,8 @@ export interface Phase {
 }
 
 export interface ProjectUiState {
+  /** Última medição utilizada como histórico no cronograma. Não muda o boletim. */
+  ganttMeasurementCutoff?: number;
   /** IDs de capítulos/subcapítulos atualmente recolhidos na aba Tarefas (EAP). */
   collapsedPhaseIds?: string[];
   /** IDs de capítulos/subcapítulos atualmente recolhidos na aba Cronograma (Gantt). */

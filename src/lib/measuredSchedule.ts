@@ -7,6 +7,7 @@ import { replaceProjectTasksById, flattenTaskTree } from './taskTree';
 import { isDiaUtil } from './feriados';
 import { executionMonth } from './monthlyExecution';
 import { operationalEndDate, parseScheduleDate, scheduleDateISO, scheduleWorkdayWeight } from './scheduleCalendar';
+import { scheduleMeasurementTreatment, scheduleObservedDetail } from './scheduleMeasurementBasis';
 
 /** Remove read-only date projections before any operational save. */
 export function stripMeasuredSchedule(before: Project, edited: Project, lockedIds: ReadonlySet<string>, projection?: Project): Project {
@@ -65,6 +66,7 @@ export function includeMeasuredSchedule(project: Project, workspace?: Measuremen
       return id ? [[additiveServiceId(additive.id, composition.id), id] as const] : [];
     })));
   const fallback = new Map<number, string | undefined>();
+  const cutoff = project.uiState?.ganttMeasurementCutoff;
   const duration = (start: string, end: string) => {
     const date = parseScheduleDate(start); let days = 0;
     for (let n = 0; n < 10000 && scheduleDateISO(date) <= end; n++, date.setDate(date.getDate() + 1)) days += scheduleWorkdayWeight(date, cal);
@@ -74,14 +76,15 @@ export function includeMeasuredSchedule(project: Project, workspace?: Measuremen
     if (period.number >= 3) fallback.set(period.number, measurementReferenceDate(period.endDate, cal, period.startDate));
     for (const line of monthlyLines(workspace, period.id)) {
       const rows = entries.get(`${period.id}:${line.service.id}`)?.rows ?? [];
-      const observedQty = period.status === 'approved' || period.status === 'in_review' ? line.qty
-        : rows.filter(row => row.origin?.kind !== 'fiscal_proposal').reduce((sum, row) => sum + detailPartial(row), 0);
+      const treatment = scheduleMeasurementTreatment(period, cutoff);
+      const detailed = rows.filter(row => scheduleObservedDetail(row, treatment) && detailPartial(row) > 0);
+      const observedQty = treatment === 'measured' ? line.qty
+        : detailed.reduce((sum, row) => sum + detailPartial(row), 0);
       if (observedQty <= 0) continue;
       const id = [line.service.sourceTaskId, addedServices.get(line.service.id), line.service.id]
         .find(candidate => candidate && byId.has(candidate));
       if (!id) continue;
       serviceByTask.set(id, line.service);
-      const detailed = rows.filter(r => r.origin?.kind !== 'fiscal_proposal' && detailPartial(r) > 0);
       const saved = byId.get(id)?.operationalReschedule?.executionRevision?.references.find(r => r.number === period.number && !r.precise);
       const preferred = saved?.start ?? (period.number === 1 ? '2026-09-15' : '2026-10-15');
       const legacyDate = preferred >= period.startDate && preferred <= period.endDate ? preferred : period.startDate;
@@ -109,7 +112,8 @@ export function includeMeasuredSchedule(project: Project, workspace?: Measuremen
     const service = workspace.services.find(s => s.id === periodService.id) ?? periodService;
     const executed = windows.reduce((n, w) => n + w.qty, 0);
     const finalQuantity = quantityAdjustments?.get(id)?.total ?? contracted.get(id) ?? service.contracted;
-    const knownExecution = Math.max(executed, t.executedQuantityTotal ?? 0, t.percentComplete >= 100 ? t.quantityContracted ?? t.quantity ?? 0 : 0);
+    const knownExecution = cutoff !== undefined ? executed : Math.max(executed, t.executedQuantityTotal ?? 0,
+      t.percentComplete >= 100 ? t.quantityContracted ?? t.quantity ?? 0 : 0);
     const complete = knownExecution >= finalQuantity - 1e-8;
     references.set(id, windows);
     balances.set(id, Math.max(0,finalQuantity-knownExecution));
