@@ -52,3 +52,28 @@ BEGIN
   END LOOP;
   EXECUTE definition;
 END $migration$;
+
+-- Fiscal ordering is also checked by a table trigger. Build its old-entry
+-- lookup from the authoritative materialized document used by the guard.
+DO $migration$
+DECLARE
+  definition text:=replace(pg_get_functiondef('public.guard_measurement_fiscal_history()'::regprocedure),chr(13),'');
+  old_declarations text:='  prior jsonb; later_fiscal jsonb;';
+  indexed_declarations text:='  prior jsonb; later_fiscal jsonb; prior_entry_index jsonb;';
+  old_lookup text:=$lookup$  FOR e IN SELECT value FROM jsonb_array_elements(NEW.data->'entries') LOOP
+    SELECT value INTO prior FROM jsonb_array_elements(old_data->'entries')
+      WHERE value->>'measurementId'=e->>'measurementId' AND value->>'serviceId'=e->>'serviceId';$lookup$;
+  indexed_lookup text:=$lookup$  SELECT coalesce(jsonb_object_agg(jsonb_build_array(value->>'measurementId',value->>'serviceId')::text,value),'{}')
+    INTO prior_entry_index FROM jsonb_array_elements(old_data->'entries')
+    WHERE value->>'measurementId' IS NOT NULL AND value->>'serviceId' IS NOT NULL;
+  FOR e IN SELECT value FROM jsonb_array_elements(NEW.data->'entries') LOOP
+    prior:=prior_entry_index->(jsonb_build_array(e->>'measurementId',e->>'serviceId')::text);$lookup$;
+BEGIN
+  old_lookup:=replace(old_lookup,chr(13),'');
+  indexed_lookup:=replace(indexed_lookup,chr(13),'');
+  IF position(indexed_lookup IN definition)>0 THEN RETURN; END IF;
+  IF position(old_declarations IN definition)=0 OR position(old_lookup IN definition)=0 THEN
+    RAISE EXCEPTION 'Measurement fiscal guard differs from the audited version';
+  END IF;
+  EXECUTE replace(replace(definition,old_declarations,indexed_declarations),old_lookup,indexed_lookup);
+END $migration$;
