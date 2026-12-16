@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import MeasurementContractInfo from './MeasurementContractInfo';
-import { fiscalAdjustmentLabel, isFiscalAdjustmentCents, measurementBulletin, type MeasuredBulletin, type MeasurementWorkspace } from '@/lib/measurementWorkspace';
+import { fiscalAdjustmentLabel, isFiscalAdjustmentCents, measurementBulletin, monthlyLines, type MeasuredBulletin, type MeasurementWorkspace } from '@/lib/measurementWorkspace';
 import type { WorkspaceDraft } from '@/lib/measurementWorkspaceStore';
 import type { ContractInfo } from '@/types/project';
 
@@ -18,6 +18,10 @@ const numeric = (value: string) => value.trim() ? Number(value.replace(',', '.')
 export default function MeasurementBulletin({ workspace, measurementId, readOnly, drafts, onDraft, onCommit, registerFlush }: Props) {
   const bulletin = measurementBulletin(workspace, measurementId);
   const [fiscalInput, setFiscalInput] = useState<string>();
+  const [glosaOpen, setGlosaOpen] = useState(false);
+  const [glosaService, setGlosaService] = useState('');
+  const [glosaQuantity, setGlosaQuantity] = useState('');
+  const [savingGlosa, setSavingGlosa] = useState(false);
   const period = workspace.periods.find(p => p.id === measurementId)!;
   const [edits, setEdits] = useState<Record<string, string>>(() => Object.fromEntries(drafts
     .filter(d => d.measurementId === measurementId && d.serviceId === bulletinDraftKey && d.rowId !== 'number')
@@ -74,6 +78,14 @@ export default function MeasurementBulletin({ workspace, measurementId, readOnly
   const number = String(period.number);
   const fiscalValue = fiscalInput ?? edits.fiscalAdjustmentCents ?? String(bulletin.fiscalAdjustmentCents ?? 0);
   const fiscalCents = numeric(fiscalValue);
+  const glosas = bulletin.itemGlosas ?? {};
+  const eligible = glosaOpen && !readOnly ? monthlyLines(workspace, measurementId)
+    .map(line => ({ service: line.service, limit: line.accumulated - (glosas[line.service.id] ?? 0) - line.service.contracted }))
+    .filter(line => line.limit > 1e-8 || glosas[line.service.id]) : [];
+  const glosaLine = eligible.find(line => line.service.id === glosaService);
+  const signedQuantity = numeric(glosaQuantity);
+  const validGlosa = !!glosaLine && Number.isFinite(signedQuantity) && signedQuantity <= 0
+    && -signedQuantity <= glosaLine.limit + 1e-8 && signedQuantity !== (glosas[glosaService] ?? 0);
   return <section aria-label="Boletim de medição para pagamento">
     <MeasurementContractInfo defaultOpen={false} project={{ name: value('projectName', bulletin.projectName) }}
       setProjectName={v => change('projectName', v)} onProjectNameChange={commit}
@@ -108,6 +120,43 @@ export default function MeasurementBulletin({ workspace, measurementId, readOnly
           Salvar ajuste
         </button>
       </form>
+    </details>}
+    {(!readOnly || Object.keys(glosas).length > 0) && <details className="px-3 py-1 text-xs" onToggle={event => setGlosaOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-muted-foreground">Glosa por item</summary>
+      {Object.keys(glosas).length > 0 && <ul className="py-2">{workspace.services.filter(service => glosas[service.id]).map(service =>
+        <li key={service.id}>{service.item} · {glosas[service.id].toLocaleString('pt-BR')} {service.unit}</li>)}</ul>}
+      {!readOnly && <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={async event => {
+        event.preventDefault();
+        if (!validGlosa || savingGlosa) return;
+        setSavingGlosa(true);
+        try {
+          if (!await flush()) return;
+          const itemGlosas = { ...glosas };
+          if (signedQuantity === 0) delete itemGlosas[glosaService];
+          else itemGlosas[glosaService] = signedQuantity;
+          if (await onCommit([], { itemGlosas }, Promise.resolve())) {
+            setGlosaService('');
+            setGlosaQuantity('');
+          }
+        } finally { setSavingGlosa(false); }
+      }}>
+        <label className="grid gap-1">Item da glosa
+          <select value={glosaService} className="h-7 max-w-96 rounded border bg-background px-2" onChange={event => {
+            setGlosaService(event.target.value);
+            setGlosaQuantity(String(glosas[event.target.value] ?? ''));
+          }}>
+            <option value="">Selecione o item</option>
+            {eligible.map(line => <option key={line.service.id} value={line.service.id}>{line.service.item} · {line.service.description}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1">Quantidade da glosa
+          <input type="number" max={0} step="any" required value={glosaQuantity}
+            className="h-7 w-28 rounded border bg-background px-2" onChange={event => setGlosaQuantity(event.target.value)}/>
+        </label>
+        <button className="h-7 rounded border px-2 font-medium disabled:opacity-50" disabled={!validGlosa || savingGlosa} type="submit">
+          {savingGlosa ? 'Salvando glosa…' : 'Salvar glosa'}
+        </button>
+      </form>}
     </details>}
     {Object.keys(edits).length > 0 && <p role="status" className="px-3 py-1 text-xs text-amber-800">Enviando alterações do boletim à nuvem…</p>}
   </section>;

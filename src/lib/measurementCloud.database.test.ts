@@ -94,6 +94,7 @@ beforeAll(async()=>{
   await db.exec(await readFile(new URL('../../supabase/migrations/20261128210000_measurement_fiscal_split_operational_order.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261216160000_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261217100000_measurement_fiscal_adjustment.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261217110000_measurement_item_glosas.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../drizzle/migrations/0012_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
  const f=measurementFixture(); f.project.id=projectId; f.plans[0].id=planId; f.plans[0].storagePath=`${projectId}/${planId}/drawing.png`;
  base=prepareIncorporation(await createIncorporationBackup(f.project,f.plans,[])).candidate;
@@ -237,6 +238,30 @@ describe('documento operacional v2 sem histórico acumulado',()=>{
   await expect(db.query('SELECT patch_measurement_bulletin_v2($1,$2)',[projectId,JSON.stringify(bad)])).rejects.toThrow('99 centavos');
   await send(saved,clear);
   expect(measurementBulletin(await loadOperational(),'m1')).not.toHaveProperty('fiscalAdjustmentCents');
+ });
+ it('grava glosa por item com recibo e calcula a mesma quantidade na camada fiscal',async()=>{
+  const service=base.services.find(item=>item.id==='signs')!;
+  const excess=editMeasuredRow(base,actor,'m1',service.id,{...newMeasuredRow('historical-excess'),multiplier:service.contracted+2});
+  const current=await convert(excess);
+  const candidate=editMeasuredBulletin(current,actor,'m2',{itemGlosas:{[service.id]:-2}});
+  const bad=measurementOperation(current,candidate);
+  bad.event.id='invalid-item-glosa';
+  bad.changes.bulletins![0].fields[0].after={[service.id]:-3};
+  await expect(db.query('SELECT patch_measurement_bulletin_v2($1,$2)',[projectId,JSON.stringify(bad)])).rejects.toThrow('excedente');
+  const receipt=await send(current,candidate);
+  expect(await send(current,candidate)).toEqual(receipt);
+  const saved=await loadOperational();
+  expect(applyMeasurementOperationReceipt(current,receipt).periods).toEqual(saved.periods);
+  expect(saved.entries).toEqual(current.entries);
+  expect(saved.periods[0]).toEqual(current.periods[0]);
+  const fiscal=(await db.query<{line:ReturnType<typeof monthlyLines>[number]}>(`
+    WITH sheet AS (SELECT public.materialize_measurement_workspace($1) AS data)
+    SELECT line FROM sheet,
+      LATERAL public.measurement_fiscal_line_rows(data,data->'periods'->1) AS line
+    WHERE line->'service'->>'id'=$2`,[projectId,service.id])).rows[0].line;
+  const expected=monthlyLines(saved,'m2').find(line=>line.service.id===service.id)!;
+  expect(fiscal).toMatchObject({qty:-2,accumulated:service.contracted,financial:{totalPeriod:expected.financial.totalPeriod}});
+  await seed();
  });
  it('o patch de boletim respeita bloqueios fiscais e recusa BDI inválido sem gravar recibo',async()=>{
   const current=await convert();

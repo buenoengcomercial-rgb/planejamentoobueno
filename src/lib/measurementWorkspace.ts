@@ -20,7 +20,7 @@ export interface MeasuredRow extends ProductionQuantityDetail {
   origin?: { logId?: string; date?: string; kind: 'daily' | 'period' | 'snapshot' | 'manual' | 'fiscal_proposal'; originalRowId?: string };
 }
 export interface MeasuredEntry { projectId: string; measurementId: string; serviceId: string; rows: MeasuredRow[] }
-export interface MeasuredBulletin { projectName: string; contract: ContractInfo; issueDate: string; fiscalAdjustmentCents?: number }
+export interface MeasuredBulletin { projectName: string; contract: ContractInfo; issueDate: string; fiscalAdjustmentCents?: number; itemGlosas?: Record<string, number> }
 export interface MeasuredPeriod {
   id: string; number: number; startDate: string; endDate: string; status: MeasurementStatus; editUnlocked?: boolean;
   originalSnapshot?: SavedMeasurement; frozen?: MonthlyLine[];
@@ -79,14 +79,22 @@ export const entryFor = (w: MeasurementWorkspace, measurementId: string, service
 export const newMeasuredRow = (id: string = crypto.randomUUID()): MeasuredRow => ({ id, comment: '', location: '', formula: 'STANDARD', multiplier: 0, measuredQuantity: 0, dimensionC: 0, dimensionD: 0 });
 export const entryQuantity = (w: MeasurementWorkspace, measurementId: string, serviceId: string) => detailTotal(entryFor(w, measurementId, serviceId).rows);
 
+export function isItemGlosas(value: unknown): value is Record<string, number> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+    && Object.entries(value).every(([serviceId, quantity]) => serviceId.length > 0
+      && typeof quantity === 'number' && Number.isFinite(quantity) && quantity < 0);
+}
+
 export function monthlyLines(w: MeasurementWorkspace, measurementId: string): MonthlyLine[] {
   const period = w.periods.find(p => p.id === measurementId);
   if (!period) throw new Error('Medição não encontrada.');
   // A submission is an archived proposal. Only fiscal approval freezes the working sheet.
   if (period.status === 'approved' && period.frozen) return structuredClone(period.frozen);
   return w.services.filter(s => s.availableFromNumber <= period.number).map(service => {
-    const qty = entryQuantity(w, measurementId, service.id);
-    const prior = w.periods.filter(p => p.number < period.number).reduce((sum, p) => sum + (p.status === 'approved' ? p.frozen?.find(l => l.service.id === service.id)?.qty ?? entryQuantity(w, p.id, service.id) : entryQuantity(w, p.id, service.id)), 0);
+    const measured = entryQuantity(w, measurementId, service.id);
+    const glosa = period.bulletin?.itemGlosas?.[service.id] ?? 0;
+    const qty = measured + glosa;
+    const prior = w.periods.filter(p => p.number < period.number).reduce((sum, p) => sum + (p.status === 'approved' ? p.frozen?.find(l => l.service.id === service.id)?.qty ?? (entryQuantity(w, p.id, service.id) + (p.bulletin?.itemGlosas?.[service.id] ?? 0)) : entryQuantity(w, p.id, service.id) + (p.bulletin?.itemGlosas?.[service.id] ?? 0)), 0);
     const adjustments = service.additiveAdjustments ?? [];
     const active = adjustments.filter(adjustment => adjustment.firstNumber <= period.number);
     const contracted = service.contracted - adjustments
@@ -97,7 +105,7 @@ export function monthlyLines(w: MeasurementWorkspace, measurementId: string): Mo
       if (active.length) periodService.additiveAdjustments = active;
       else delete periodService.additiveAdjustments;
     }
-    const financial = calculateMeasurementLine({ quantityContracted: contracted, quantityPeriod: qty, quantityPriorAccum: prior, unitPriceNoBDI: service.priceNoBDI, bdiPercent: service.bdi });
+    const financial = calculateMeasurementLine({ quantityContracted: contracted, quantityPeriod: measured, fiscalGlosaQuantity: glosa, quantityPriorAccum: prior, unitPriceNoBDI: service.priceNoBDI, bdiPercent: service.bdi });
     // Imported contractual prices/totals follow the existing synthetic-budget branch.
     if (service.importedPrice) {
       financial.totalContracted = calculateLineTotal(service.priceWithBDI, contracted);
@@ -210,8 +218,23 @@ function reviseMeasuredBulletin(w: MeasurementWorkspace, actor: MeasurementActor
   if (bulletin.fiscalAdjustmentCents !== undefined && !isFiscalAdjustmentCents(bulletin.fiscalAdjustmentCents))
     throw new Error('Informe um ajuste fiscal inteiro de até 99 centavos.');
   if (!bulletin.fiscalAdjustmentCents) delete bulletin.fiscalAdjustmentCents;
+  const glosasChanged = !sameData(before.bulletin.itemGlosas, bulletin.itemGlosas);
+  if (glosasChanged) {
+    if (w.periods.some(p => p.number > period.number && (isPeriodLocked(p) || p.status === 'in_review')))
+      throw new Error('A glosa alteraria o acumulado de uma medição posterior já encaminhada à fiscalização.');
+    if (bulletin.itemGlosas && !isItemGlosas(bulletin.itemGlosas)) throw new Error('Quantidade de glosa inválida.');
+    const lines = new Map(monthlyLines(w, id).map(line => [line.service.id, line]));
+    for (const [serviceId, quantity] of Object.entries(bulletin.itemGlosas ?? {})) {
+      const line = lines.get(serviceId);
+      const previousGlosa = before.bulletin.itemGlosas?.[serviceId] ?? 0;
+      if (!line || -quantity > line.accumulated - previousGlosa - line.service.contracted + 1e-8)
+        throw new Error('A quantidade glosada deve estar dentro do excedente do item.');
+    }
+    if (!Object.keys(bulletin.itemGlosas ?? {}).length) delete bulletin.itemGlosas;
+  }
   const after = { number, bulletin };
-  const label = before.bulletin.fiscalAdjustmentCents !== bulletin.fiscalAdjustmentCents ? fiscalAdjustmentLabel : 'Editar boletim';
+  const label = glosasChanged ? 'Glosa por item'
+    : before.bulletin.fiscalAdjustmentCents !== bulletin.fiscalAdjustmentCents ? fiscalAdjustmentLabel : 'Editar boletim';
   const next = transactMeasurement(w, actor, `${label} · ${period.number}ª medição`, draft => {
     if (json(before) === json(after)) return;
     const p = draft.periods.find(p => p.id === id)!;
@@ -464,7 +487,7 @@ export function addMeasuredPeriod(w: MeasurementWorkspace, actor: MeasurementAct
     if (next.periods.some(p => dates.startDate <= p.endDate && dates.endDate >= p.startDate)) throw new Error('O período sobrepõe outra medição. Confira a sequência existente.');
     const previous = [...next.periods].sort((a, b) => b.number - a.number)[0];
     const bulletin = previous ? measurementBulletin(next, previous.id) : undefined;
-    if (bulletin) { const now = new Date(); bulletin.issueDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; }
+    if (bulletin) { delete bulletin.itemGlosas; const now = new Date(); bulletin.issueDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; }
     next.periods.push({ id: crypto.randomUUID(), ...dates, status: 'draft', ...(bulletin ? { bulletin } : {}) });
   });
 }
@@ -491,7 +514,7 @@ export function undoMeasuredOperation(w: MeasurementWorkspace, actor: Measuremen
   if (audit.bulletinChange) {
     const change = audit.bulletinChange, p = w.periods.find(p => p.id === change.measurementId);
     if (!p || json({ number: p.number, bulletin: measurementBulletin(w, p.id) }) !== json(change.after)) throw new Error('Há edição posterior no boletim. A restauração foi bloqueada.');
-    const next = reviseMeasuredBulletin(w, actor, p.id, { ...change.before.bulletin, fiscalAdjustmentCents: change.before.bulletin.fiscalAdjustmentCents ?? 0, number: change.before.number }, true);
+    const next = reviseMeasuredBulletin(w, actor, p.id, { ...change.before.bulletin, fiscalAdjustmentCents: change.before.bulletin.fiscalAdjustmentCents ?? 0, itemGlosas: change.before.bulletin.itemGlosas ?? {}, number: change.before.number }, true);
     if (next !== w) next.audit.at(-1)!.action = `Restaurar boletim · ${p.number}ª medição`;
     return next;
   }

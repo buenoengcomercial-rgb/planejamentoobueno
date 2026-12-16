@@ -1,4 +1,4 @@
-import { isFiscalAdjustmentCents, measurementBulletin, type MeasuredBulletin, type MeasurementAudit, type MeasurementWorkspace } from './measurementWorkspace';
+import { isFiscalAdjustmentCents, isItemGlosas, measurementBulletin, type MeasuredBulletin, type MeasurementAudit, type MeasurementWorkspace } from './measurementWorkspace';
 
 export interface MeasurementOperationalMetadata {
   version: 2;
@@ -17,9 +17,10 @@ export const operationalCollections = ['entries', 'services', 'periods', 'plans'
 type Collection = typeof operationalCollections[number];
 export type OperationalRecord = MeasurementWorkspace[Collection][number];
 export interface MeasurementRecordDelta { key: string; before: OperationalRecord | null; after: OperationalRecord | null }
+type BulletinFieldValue = string | number | Record<string, number> | null;
 export interface MeasurementBulletinDelta {
   key: string;
-  fields: { path: string[]; before: string | number | null; after: string | number | null }[];
+  fields: { path: string[]; before: BulletinFieldValue; after: BulletinFieldValue }[];
   initialIssueDate?: string;
   initialBulletin?: MeasuredBulletin;
 }
@@ -93,8 +94,8 @@ export function measurementOperation(base: MeasurementWorkspace, candidate: Meas
       const original = measurementBulletin(base, before.id);
       const updated = measurementBulletin(candidate, after.id);
       const fields: MeasurementBulletinDelta['fields'] = [];
-      for (const field of ['projectName', 'issueDate', 'fiscalAdjustmentCents'] as const) {
-        if (original[field] !== updated[field]) fields.push({ path: [field], before: original[field] ?? null, after: updated[field] ?? null });
+      for (const field of ['projectName', 'issueDate', 'fiscalAdjustmentCents', 'itemGlosas'] as const) {
+        if (measurementCanonical(original[field]) !== measurementCanonical(updated[field])) fields.push({ path: [field], before: original[field] ?? null, after: updated[field] ?? null });
       }
       for (const field of new Set([...Object.keys(original.contract), ...Object.keys(updated.contract)])) {
         const key = field as keyof MeasuredBulletin['contract'];
@@ -152,6 +153,10 @@ export function applyMeasurementOperationReceipt(base: MeasurementWorkspace, rec
         if (field.after === null) delete bulletin.fiscalAdjustmentCents;
         else if (isFiscalAdjustmentCents(field.after)) bulletin.fiscalAdjustmentCents = field.after;
         else throw new Error('Ajuste fiscal inválido no recibo do boletim.');
+      } else if (field.path.length === 1 && field.path[0] === 'itemGlosas') {
+        if (field.after === null) delete bulletin.itemGlosas;
+        else if (isItemGlosas(field.after)) bulletin.itemGlosas = field.after;
+        else throw new Error('Glosa inválida no recibo do boletim.');
       } else if (field.path.length === 2 && field.path[0] === 'contract'
         && ['contractor','contracted','contractNumber','contractObject','location','budgetSource','artNumber','bdiPercent'].includes(field.path[1])) {
         if (field.after === null) delete bulletin.contract[field.path[1] as keyof MeasuredBulletin['contract']];
@@ -179,9 +184,10 @@ export function applyMeasurementOperationReceipt(base: MeasurementWorkspace, rec
   return fromOperationalWorkspace(toOperationalWorkspace(next));
 }
 
-function bulletinField(bulletin: MeasuredBulletin, path: string[]): string | number | null {
+function bulletinField(bulletin: MeasuredBulletin, path: string[]): BulletinFieldValue {
   if (path.length === 1 && ['projectName', 'issueDate'].includes(path[0])) return bulletin[path[0] as 'projectName' | 'issueDate'];
   if (path.length === 1 && path[0] === 'fiscalAdjustmentCents') return bulletin.fiscalAdjustmentCents ?? null;
+  if (path.length === 1 && path[0] === 'itemGlosas') return bulletin.itemGlosas ?? null;
   if (path.length === 2 && path[0] === 'contract') return bulletin.contract[path[1] as keyof MeasuredBulletin['contract']] ?? null;
   throw new Error('Campo do boletim inválido.');
 }
