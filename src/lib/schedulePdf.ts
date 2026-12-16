@@ -1,6 +1,7 @@
 import type { jsPDF } from 'jspdf';
 import type { CellInput } from 'jspdf-autotable';
 import type { Project } from '@/types/project';
+import { calculateLineTotal } from './financialEngine';
 import { flattenPhasesByChapter, getChapterNumbering } from './chapters';
 import { isStatusOnlySuspension, type AdditiveScheduleSuspensionMeta } from './additiveSchedule';
 import { executionMonth } from './monthlyExecution';
@@ -58,20 +59,23 @@ export function buildSchedulePdfData({ project, monthlyRows, measurementValues =
       const monthly = monthlyRows.get(task.id);
       const measured = new Map<string, string>();
       const planned = new Map<string, string>();
-      const addPortions = (target: Map<string, string>, portions: MonthlyRow['measured'] | undefined) => {
+      const measuredValues = new Map<string, number>();
+      const plannedValues = new Map<string, number>();
+      const addPortions = (target: Map<string, string>, values: Map<string, number>, portions: MonthlyRow['measured'] | undefined) => {
         for (const [month, cell] of Object.entries(portions ?? {})) {
           if (cell.quantity === 0 || !executionMonth(`${month}-01`)) continue;
           target.set(month, monthly?.quantity ? monthlyPercentage(cell.quantity / monthly.quantity) : '');
+          if (monthly) values.set(month, cell.value);
           includeMonth(month);
         }
       };
       const progress = Math.min(100, Math.max(0, task.physicalProgress ?? task.percentComplete));
       const suspended = isStatusOnlySuspension(suspensionMap[task.id]);
-      addPortions(measured, monthly?.measured);
+      addPortions(measured, measuredValues, monthly?.measured);
       if (!suspended && progress < 100 && (!monthly || monthly.balance > 0)) {
         const segments = task.operationalReschedule?.monthlySegments;
         if (monthly?.manual) {
-          addPortions(planned, monthly.planned);
+          addPortions(planned, plannedValues, monthly.planned);
         } else if (segments?.length) {
           const quantities: MonthlyRow['planned'] = {};
           for (const segment of segments) {
@@ -79,13 +83,20 @@ export function buildSchedulePdfData({ project, monthlyRows, measurementValues =
             if (!month) continue;
             (quantities[month] ??= { quantity: 0, value: 0 }).quantity += segment.quantity;
           }
-          addPortions(planned, quantities);
+          for (const [month, cell] of Object.entries(quantities)) {
+            const allocation = monthly?.planned[month];
+            if (allocation?.quantity === cell.quantity) cell.value = allocation.value;
+            else if (monthly?.quantity) cell.value = calculateLineTotal(monthly.contractedValue / monthly.quantity, cell.quantity);
+          }
+          addPortions(planned, plannedValues, quantities);
         } else {
           const start = task.startDate;
           const first = executionMonth(start);
           const last = first && task.duration > 0 ? executionMonth(operationalEndDate(start, task.duration, calendar)) : undefined;
           if (first && last) for (const month of monthRange(first, last)) {
             planned.set(month, '');
+            const allocation = monthly?.planned[month];
+            if (allocation) plannedValues.set(month, allocation.value);
             includeMonth(month);
           }
         }
@@ -94,7 +105,8 @@ export function buildSchedulePdfData({ project, monthlyRows, measurementValues =
         : suspended ? 'Aguardando aditivo'
         : progress >= 100 && !measured.size ? 'Concluído · mês sem registro na Medição'
         : progress < 100 && !planned.size && (!monthly || monthly.balance > 0) ? 'Sem mês programado' : '';
-      return [{ code: monthly?.code || task.contractItem || '', name: monthly?.name || task.name, note, progress, measured, planned }];
+      return [{ code: monthly?.code || task.contractItem || '', name: monthly?.name || task.name, note, progress, measured, planned,
+        contractedValue: monthly?.contractedValue ?? 0, measuredValues, plannedValues }];
     });
     if (!rows.length) return [];
     const trail = [phase];
@@ -156,19 +168,30 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
   doc.setFont('helvetica', 'normal').setFontSize(9);
   const metadataLines: string[] = [identification, parties].filter(Boolean).flatMap(line => doc.splitTextToSize(line, width));
   const legendY = 18 + titleLines.length * 6 + metadataLines.length * 4;
-  const tableTop = legendY + 6;
+  const tableTop = legendY + (byChapter ? 10 : 6);
   const period = months.length ? [months[0], ...(months.length > 1 ? [months.at(-1)!] : [])].map(monthlyPeriodLabel).join(' a ') : '';
   type Portions = Pick<typeof groups[number]['rows'][number], 'measured' | 'planned'>;
-  const chapters = new Map<string, Portions & { title: string }>();
+  const chapters = new Map<string, {
+    title: string;
+    contracted: number;
+    measured: Map<string, number>;
+    planned: Map<string, number>;
+  }>();
   if (byChapter) for (const group of groups) {
     const chapter = chapters.get(group.root.id) ?? {
       title: `${numbers.get(group.root.id)} ${group.root.name}`,
-      measured: new Map<string, string>(),
-      planned: new Map<string, string>(),
+      contracted: 0,
+      measured: new Map<string, number>(),
+      planned: new Map<string, number>(),
     };
     for (const row of group.rows) {
-      for (const month of row.measured.keys()) chapter.measured.set(month, '');
-      for (const month of row.planned.keys()) chapter.planned.set(month, '');
+      chapter.contracted += row.contractedValue;
+      for (const [target, visible, values] of [
+        [chapter.measured, row.measured, row.measuredValues],
+        [chapter.planned, row.planned, row.plannedValues],
+      ] as const) for (const month of visible.keys()) {
+        target.set(month, (target.get(month) ?? 0) + (values.get(month) ?? 0));
+      }
     }
     chapters.set(group.root.id, chapter);
   }
@@ -187,6 +210,7 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
     doc.text('Valores das medições por competência (R$)', margin + 86, legendY);
     if (Object.values(input.measurementPeriodValues ?? {}).some(periods => periods.some(item => item.draft)))
       doc.text('* valor em minuta, sujeito a conferência fiscal', margin + 184, legendY);
+    if (byChapter) doc.text('Percentuais mensais sobre o valor contratado de cada capítulo', margin, legendY + 4);
   }
 
   const leadingColumns = byChapter ? 1 : 3;
@@ -211,7 +235,14 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
   }
   doc.setFont('helvetica', 'normal').setFontSize(rowFontSize);
   if (byChapter) {
-    for (const chapter of chapters.values()) addRow([{ content: chapter.title, styles: { fontStyle: 'bold' } }], chapter);
+    for (const chapter of chapters.values()) {
+      const labels = (values: Map<string, number>) => new Map([...values].map(([month, value]) => [
+        month, chapter.contracted > 0 && value !== 0 ? monthlyPercentage(value / chapter.contracted) : '',
+      ]));
+      addRow([{ content: chapter.title, styles: { fontStyle: 'bold' } }], {
+        measured: labels(chapter.measured), planned: labels(chapter.planned),
+      });
+    }
   } else {
     for (const group of groups) {
       body.push([{ content: group.title, colSpan: leadingColumns + months.length,
