@@ -29,6 +29,7 @@ import { measurementStatusLabels as states } from '@/lib/measurementWorkspace';
 import { nextMeasurementPeriod } from '@/lib/measurementPeriodSequence';
 import { splitDecemberMeasurement } from '@/lib/measurementFiscalSplit';
 import { applyFiscalDistribution, proposeFiscalDistribution, type FiscalDistribution } from '@/lib/measurementFiscalDistribution';
+import { applyDatedMeasurementDistribution, previewDatedMeasurementDistribution } from '@/lib/measurementDatedDistribution';
 import { fiscalReviewIssuesForWorkspace } from '@/lib/measurementFiscalReview';
 import { collapsedMeasurementGroups, rememberCollapsedMeasurementGroups, rememberMeasurement, selectedMeasurement } from '@/lib/measurementSelection';
 import MeasurementLifecycleDialog, { type LifecycleSelection } from './MeasurementLifecycleDialog';
@@ -254,6 +255,9 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
   }, []);
   const [destination, setDestination] = useState<Destination | null>(null), destinationRef = useRef<Destination | null>(null);
   const [clipboard, setClipboard] = useState<MeasurementClipboard | null>(null);
+  const [datedOpen, setDatedOpen] = useState(false);
+  const [datedInput, setDatedInput] = useState('');
+  const [datedPreview, setDatedPreview] = useState<ReturnType<typeof previewDatedMeasurementDistribution> | null>(null);
   const [periodOpen, setPeriodOpen] = useState(false), [fiscalOpen, setFiscalOpen] = useState(false);
   const [fiscalSplitOpen, setFiscalSplitOpen] = useState(false);
   const [distribution, setDistribution] = useState<FiscalDistribution | null>(null);
@@ -1709,7 +1713,10 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
         {workspace.periods.length === 10 && workspace.periods.some(p => p.number === 4 && p.endDate === '2026-12-28') &&
           <button className={button} disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed}
             onClick={() => { setError(''); setFiscalSplitOpen(true); }}>Ajustar fechamento fiscal</button>}
-        {planningProject && workspace.periods.length === 11 &&
+        {planningProject?.uiState?.ganttMeasurementCutoff === 4 && <button className={button}
+          disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed}
+          onClick={() => { setError(''); setDatedOpen(true); }}>Programar da 5ª medição em diante</button>}
+        {planningProject && planningProject.uiState?.ganttMeasurementCutoff !== 4 && workspace.periods.length === 11 &&
           <button className={button} disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed}
             onClick={() => { try { setError(''); setDistribution(proposeFiscalDistribution(current.current!, planningProject)); }
               catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } }}>Distribuir saldos propostos</button>}
@@ -1948,6 +1955,33 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
        <div className="flex justify-end gap-2"><button className={button} onClick={() => setFiscalSplitOpen(false)}>Cancelar</button>
          <button className={button} disabled={!actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed}
            onClick={() => queueCommand('period:fiscal-split', w => splitDecemberMeasurement(w, actor, undefined, undefined, planningProject ?? undefined), () => setFiscalSplitOpen(false))}>Confirmar ajuste</button></div>
+       {error && <p role="alert" className="text-red-700">{error}</p>}
+     </DialogContent></Dialog>
+     <Dialog open={datedOpen} onOpenChange={setDatedOpen}><DialogContent className="max-w-3xl">
+       <DialogTitle>Programação por competência</DialogTitle>
+       <DialogDescription>As parcelas são lançadas nos rascunhos conforme as datas de cada medição. As quatro primeiras medições servem de base.</DialogDescription>
+       <label className="text-sm">Programação em JSON
+         <textarea className="mt-1 block min-h-20 w-full rounded border p-2" value={datedInput} disabled={!!commandInFlight}
+           onChange={event => { setDatedInput(event.target.value); setDatedPreview(null); }} />
+       </label>
+       {!datedPreview && <button className={button} disabled={!datedInput.trim() || !!commandInFlight} onClick={() => {
+         try { setError(''); setDatedPreview(previewDatedMeasurementDistribution(JSON.parse(datedInput), current.current!)); }
+         catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+       }}>Conferir parcelas</button>}
+       {datedPreview && <>
+         <p className="text-sm" role="status">{datedPreview.rows.length} itens · {datedPreview.changes} parcelas a ajustar.</p>
+         <div className="max-h-60 overflow-auto text-xs"><table className="w-full"><thead><tr><th>EAP</th><th>Saldo</th><th>Competências a ajustar</th></tr></thead>
+           <tbody>{datedPreview.rows.filter(row => row.changes.length).map(row => <tr key={row.eap} className="border-t">
+             <td>{row.eap}</td><td>{row.balance}</td><td>{row.changes.map(change => `${change.period}ª (${change.planned})`).join(' · ')}</td>
+           </tr>)}</tbody></table></div>
+         <button className={button} disabled={!datedPreview.changes || !actor.canEdit || !!commandInFlight || localPending || cachedBase || readFailed}
+           onClick={() => {
+             const input: unknown = JSON.parse(datedInput);
+             queueCommand('period:distribution', w => applyDatedMeasurementDistribution(w, actor, input, datedPreview), () => {
+               setDatedPreview(previewDatedMeasurementDistribution(input, current.current!));
+             });
+           }}>Aplicar próximo lote</button>
+       </>}
        {error && <p role="alert" className="text-red-700">{error}</p>}
      </DialogContent></Dialog>
      <Dialog open={!!distribution} onOpenChange={open => { if (!open) setDistribution(null); }}><DialogContent className="max-w-3xl"><DialogTitle>Distribuição dos saldos por medição</DialogTitle>

@@ -4,6 +4,7 @@ import { applyFiscalDistribution, proposeFiscalDistribution } from './measuremen
 import type { MeasuredService, MeasurementWorkspace } from './measurementWorkspace';
 import { entryQuantity } from './measurementWorkspace';
 import { buildPhysicalFinancialSchedule } from './physicalFinancialSchedule';
+import { applyDatedMeasurementDistribution, previewDatedMeasurementDistribution } from './measurementDatedDistribution';
 
 const dates = [
   ['2026-08-24', '2026-09-29'], ['2026-09-30', '2026-10-29'],
@@ -40,6 +41,30 @@ function fixture(): MeasurementWorkspace {
 }
 
 describe('distribuição das minutas fiscais', () => {
+  it('distribui pela data real da competência e mantém intactas as quatro medições de base', () => {
+    const before = fixture();
+    const plan = { projectId: before.projectId, rows: [{ eap: '4.3.1', balance: 50, latest: '2027-01-29',
+      installments: [{ date: '2026-12-28', quantity: 10 }, { date: '2026-12-29', quantity: 15 },
+        { date: '2027-01-28', quantity: 25 }] }] };
+    const preview = previewDatedMeasurementDistribution(plan, before);
+    const after = applyDatedMeasurementDistribution(before, { id: 'user', name: 'Engenheiro', canEdit: true }, plan, preview);
+    expect(after.periods).toEqual(before.periods);
+    expect(after.entries.filter(entry => ['period-1','period-2','period-3','period-4'].includes(entry.measurementId))).toEqual(before.entries);
+    expect([5, 6, 7].map(number => entryQuantity(after, `period-${number}`, 'alarm'))).toEqual([10, 15, 25]);
+    expect(previewDatedMeasurementDistribution(plan, after).changes).toBe(0);
+    plan.rows[0].installments[0].date = '2026-12-14';
+    expect(() => previewDatedMeasurementDistribution(plan, before)).toThrow(/fora do prazo/);
+  });
+
+  it('rejeita uma previsão que apagaria execução vinculada em um rascunho', () => {
+    const before = fixture();
+    before.entries.push({ projectId: before.projectId, measurementId: 'period-5', serviceId: 'alarm', rows: [{
+      ...before.entries[0].rows[0], measuredQuantity: 12, origin: { kind: 'daily', date: '2026-12-21', logId: 'actual' },
+    }] });
+    const plan = { projectId: before.projectId, rows: [{ eap: '4.3.1', balance: 50, latest: '2027-01-29',
+      installments: [{ date: '2027-01-27', quantity: 50 }] }] };
+    expect(() => previewDatedMeasurementDistribution(plan, before)).toThrow(/execução vinculada/);
+  });
   it('confirma lotes pequenos sem perder saldos nem repetir parcelas', () => {
     let current = fixture();
     const actor = { id: 'user', name: 'Engenheiro', canEdit: true };

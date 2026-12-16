@@ -217,8 +217,7 @@ export function buildPhysicalFinancialSchedule(project: Project, workspace: Meas
     const savedTotal = saved ? Object.values(saved.allocations).reduce((sum, amount) => sum + amount, 0) : 0;
     const exceeds = savedTotal > balance + MONTHLY_EPSILON;
     let remaining = balance;
-    const draft = fiscalDrafts.get(service?.id ?? task.id);
-    const fiscalDraft = cutoff === undefined || !saved ? draft : undefined;
+    const fiscalDraft = fiscalDrafts.get(service?.id ?? task.id);
     const sourceAllocations = fiscalDraft ?? saved?.allocations;
     const needsCap = sourceAllocations && (exceeds || cutoff !== undefined && !!fiscalDraft);
     const allocations = sourceAllocations ? (needsCap ? Object.fromEntries(Object.entries(sourceAllocations).sort().reverse().flatMap(([month, amount]) => {
@@ -232,7 +231,7 @@ export function buildPhysicalFinancialSchedule(project: Project, workspace: Meas
       id: task.id, phaseId: phase.id, code: task.contractItem ?? item?.item ?? service?.item ?? '',
       name: task.name, unit: task.unit ?? item?.unit ?? service?.unit ?? '',
       quantity, contractedValue: calculateLineTotal(price, quantity), balance, measured, planned, allocations,
-      manual: !!saved || !!fiscalDraft, fiscalDraft: cutoff === undefined && !!fiscalDraft, exceeds,
+      manual: !!saved || !!fiscalDraft, fiscalDraft: !!fiscalDraft, exceeds: !fiscalDraft && exceeds,
       unallocated: roundQuantity(Math.max(0, balance - distributed)),
       discrepancy: roundQuantity(Math.max(0, known - totalMeasured)), excessMeasured: totalMeasured > quantity + MONTHLY_EPSILON,
     }];

@@ -44,8 +44,8 @@ describe('cronograma físico-financeiro', () => {
     expect(row.measured['2026-12'].quantity).toBe(4);
     expect(row.measured['2027-01']).toBeUndefined();
     expect(row.balance).toBe(service.contracted - 4);
-    expect(row.fiscalDraft).toBe(false);
-    expect(row.allocations).toEqual({ '2027-02': row.balance });
+    expect(row.fiscalDraft).toBe(true);
+    expect(row.allocations).toEqual({ '2027-01': 6 });
     const measured = includeMeasuredSchedule(project, candidate, []);
     expect(measured.references.get(task.id)?.map(reference => [reference.number, reference.qty])).toEqual([[4, 4]]);
     const importRow = { eap: row.code, balance: row.balance, earliest: '2027-01-05', latest: '2027-01-29',
