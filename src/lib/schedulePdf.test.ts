@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Task } from '@/types/project';
-import { buildPhysicalFinancialSchedule } from './physicalFinancialSchedule';
+import { buildPhysicalFinancialSchedule, monthRange, monthlyPeriodLabel } from './physicalFinancialSchedule';
 import { buildSchedulePdfData, buildSchedulePdfDocument } from './schedulePdf';
 
 const task: Task = {
@@ -97,6 +97,39 @@ describe('PDF do cronograma oficial', () => {
       'Conjunto sem', 'Sem mês programado']) expect(content).toContain(text);
     expect(content).not.toMatch(/agosto|novembro|dezembro|janeiro|fevereiro|março|abril|DESCRICAO-FINAL|Predecessora|MARCO-INTERNO|Marco de liberação interno|Parcela histórica sintética/);
     expect(partial.name).toContain('DESCRICAO-FINAL');
+  });
+
+  it.each([false, true])('mantém todas as competências no A4, incluindo as do aditivo (por capítulos: %s)', async byChapter => {
+    const months = monthRange('2026-09', '2027-09');
+    const input = inputForPdf();
+    const partial = input.monthlyRows.get(task.id)!;
+    partial.planned = Object.fromEntries(months.slice(4).map(month => [month, { quantity: 0.625, value: 62.50 }]));
+    const measurementValues = { ...input.measurementValues, '2026-11': 1823456.78, '2026-12': 963624.35 };
+    const measurementPeriodValues = { '2026-12': [
+      { number: 4, value: 733624.35, draft: true }, { number: 5, value: 230000, draft: false },
+    ] };
+    const doc = await buildSchedulePdfDocument({ ...input, measurementValues, measurementPeriodValues, byChapter });
+    expect(doc.internal.pageSize.getWidth()).toBeCloseTo(297);
+    expect(doc.getNumberOfPages()).toBe(1);
+    const [content] = pageContents(doc);
+    const labels = Array.from(content.matchAll(/^\((.*)\) Tj$/gm), match => match[1]);
+    const printedMonths = labels.flatMap((text, index) => /^20\d{2}$/.test(labels[index + 1] ?? '')
+      ? [`${text}/${labels[index + 1]}`] : []);
+    expect(printedMonths).toEqual(months.map(monthlyPeriodLabel));
+    expect(content).toContain('1.823.456,78');
+    expect(content).toContain('4ª: 733.624,35*');
+    expect(content).toContain('5ª: 230.000,00');
+  });
+
+  it('usa A3 para um período mais longo sem dividir os meses', async () => {
+    const input = inputForPdf();
+    const months = monthRange('2026-09', '2028-06');
+    const measurementValues = Object.fromEntries(months.map(month => [month, 100]));
+    const doc = await buildSchedulePdfDocument({ ...input, measurementValues });
+    expect(doc.internal.pageSize.getWidth()).toBeCloseTo(420);
+    expect(doc.getNumberOfPages()).toBe(1);
+    const [content] = pageContents(doc);
+    for (const month of months) expect(content).toContain(`(${monthlyPeriodLabel(month).split('/')[0]}) Tj`);
   });
 
   it('gera o cabeçalho com o nome da obra quando os dados contratuais não foram cadastrados', async () => {
