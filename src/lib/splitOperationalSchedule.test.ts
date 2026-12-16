@@ -48,3 +48,17 @@ it('empurra uma parcela manual afetada para o próximo mês viável e preserva o
   expect(row?.duration).toBe(7);
   expect(next.allocations.get('affected')).toEqual({ '2027-02': 10 });
 });
+
+it('calcula as atividades do lote na mesma rede e respeita o início de cada frente', () => {
+  const source = project([task('first'), task('second', { dependencies: ['first'] })]);
+  const plans = new Map([
+    ['first', { balance: 10, allocations: { '2027-01': 10 }, earliest: '2027-01-18' }],
+    ['second', { balance: 10, allocations: { '2027-01': 10 }, earliest: '2027-01-18' }],
+  ]);
+  const next = rescheduleMonthlyGraph(source, plans, new Set(plans.keys()), '2026-12-15');
+  expect(getAllTasks(next.project).map(t => [t.id, t.startDate])).toEqual([
+    ['first', '2027-01-18'],
+    ['second', '2027-01-20'],
+  ]);
+  expect(next.allocations.size).toBe(2);
+});

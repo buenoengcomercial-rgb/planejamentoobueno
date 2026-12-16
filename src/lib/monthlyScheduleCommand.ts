@@ -14,7 +14,7 @@ import { replaceProjectTasksById } from './taskTree';
 import { operationalEndDate } from './scheduleCalendar';
 import { resolveObraConfig } from './obraConfig';
 
-export type MonthlyEdit = { serviceId: string; allocations: MonthlyAllocations | null };
+export type MonthlyEdit = { serviceId: string; allocations: MonthlyAllocations | null; earliest?: string; latest?: string };
 type DateChange = { id: string; label: string; start: string; end: string; oldStart: string; oldEnd: string };
 
 function finish(task: Task, calendar: NonNullable<Project['scheduleCalendar']>) {
@@ -22,34 +22,43 @@ function finish(task: Task, calendar: NonNullable<Project['scheduleCalendar']>) 
     ?? (task.duration === 0 ? task.startDate : operationalEndDate(task.startDate, task.duration, calendar));
 }
 
-export function proposeMonthlySchedule(project: Project, measurement: MeasurementWorkspace | null, additives: readonly Additive[], edit: MonthlyEdit, now: string) {
+export function proposeMonthlySchedule(project: Project, measurement: MeasurementWorkspace | null, additives: readonly Additive[], input: MonthlyEdit | MonthlyEdit[], now: string) {
+  const edits = Array.isArray(input) ? input : [input];
+  const editById = new Map(edits.map(edit => [edit.serviceId, edit]));
+  if (!edits.length || edits.length !== editById.size) throw Error('A programação está vazia ou repete serviços.');
   const calendar = project.scheduleCalendar ?? resolveObraConfig(project);
   const operational = buildOperationalProjectFromPendingAdditives(calculateProjectSchedule({ ...project, scheduleCalendar: calendar }, true));
   const display = includeContractedAdditiveTasks(operational, additives);
   const model = buildPhysicalFinancialSchedule(operational, measurement, additives);
-  const edited = model.rows.find(row => row.id === edit.serviceId);
-  if (!edited || (edit.allocations && !isValidMonthlyAllocation(edit.allocations, edited.balance))) {
-    throw Error('A distribuição ultrapassa o saldo atual da atividade.');
+  const byId = new Map(model.rows.map(row => [row.id, row]));
+  const lockedByAdditive = getPendingAdditiveScheduleControls(project);
+  for (const edit of edits) {
+    const row = byId.get(edit.serviceId);
+    if (!row || (edit.allocations && !isValidMonthlyAllocation(edit.allocations, row.balance))) {
+      throw Error(`A distribuição ultrapassa o saldo atual da atividade: ${row?.code ?? edit.serviceId}.`);
+    }
+    if (lockedByAdditive.has(edit.serviceId)) throw Error(`O serviço ${row.code} está aguardando definição do aditivo.`);
   }
-  if (getPendingAdditiveScheduleControls(project).has(edit.serviceId)) throw Error('O serviço está aguardando definição do aditivo.');
   const projected = includeClosingSchedule(display.project).project;
   const measured = includeMeasuredSchedule(includeReleaseMilestones(projected), measurement, additives, display.quantityAdjustments);
   const graph = settleReleaseProject(measured.project, measured.measuredCount > 0);
   const originals = new Map(getAllTasks(graph).map(task => [task.id, task]));
   const monthlySchedule = { ...project.monthlySchedule };
-  if (edit.allocations) monthlySchedule[edit.serviceId] = { allocations: edit.allocations };
-  else delete monthlySchedule[edit.serviceId];
+  for (const edit of edits) {
+    if (edit.allocations) monthlySchedule[edit.serviceId] = { allocations: edit.allocations };
+    else delete monthlySchedule[edit.serviceId];
+    if (edit.allocations && Object.keys(edit.allocations).length && !originals.has(edit.serviceId)) {
+      throw Error(`Programe a equipe e a duração no Gantt antes de distribuir o serviço ${byId.get(edit.serviceId)?.code}.`);
+    }
+  }
 
   const plans: MonthlyWorkPlans = new Map(model.rows.flatMap(row => {
     const allocations = monthlySchedule[row.id]?.allocations;
     return allocations && Object.keys(allocations).length > 0 && isValidMonthlyAllocation(allocations, row.balance)
-      ? [[row.id, { allocations, balance: row.balance }] as const] : [];
+      ? [[row.id, { allocations, balance: row.balance, earliest: editById.get(row.id)?.earliest }] as const] : [];
   }));
-  if (edit.allocations && Object.keys(edit.allocations).length && !originals.has(edit.serviceId)) {
-    throw Error('Programe a equipe e a duração deste serviço no Gantt antes de distribuir suas parcelas.');
-  }
   const completedIds = new Set(model.rows.filter(row => row.balance <= 0 && row.quantity > 0).map(row => row.id));
-  const scheduled = rescheduleMonthlyGraph(graph, plans, edit.serviceId, now, completedIds);
+  const scheduled = rescheduleMonthlyGraph(graph, plans, new Set(editById.keys()), now, completedIds);
   for (const [id, allocations] of scheduled.allocations) monthlySchedule[id] = { allocations };
 
   const raw = new Map(getAllTasks(project).map(task => [task.id, task]));
@@ -77,6 +86,13 @@ export function proposeMonthlySchedule(project: Project, measurement: Measuremen
     }
   }
   const solved = new Map(getAllTasks(updatedSchedule).map(task => [task.id, task]));
+  const windowViolations = edits.flatMap(edit => {
+    const task = solved.get(edit.serviceId);
+    if (!task || !edit.latest || !edit.allocations || !Object.keys(edit.allocations).length) return [];
+    const end = finish(task, calendar);
+    if (!scheduled.allocations.has(edit.serviceId)) throw Error(`Não foi possível alocar o saldo da EAP ${byId.get(edit.serviceId)?.code ?? edit.serviceId} no Gantt.`);
+    return end > edit.latest ? [{ code: byId.get(edit.serviceId)?.code ?? edit.serviceId, end, latest: edit.latest }] : [];
+  });
   for (const source of [...raw.values(), ...baseProjection.values()]) {
     const op = source.operationalReschedule;
     if (!op?.closingActivities?.some(stage => scheduled.affected.has(stage.id))) continue;
@@ -89,13 +105,15 @@ export function proposeMonthlySchedule(project: Project, measurement: Measuremen
     target.set(task.id, { ...task, operationalReschedule: { ...(task.operationalReschedule ?? op), closingActivities } });
   }
   const capture = captureContractedTaskSchedules(project, display.project, replaceProjectTasksById(display.project, projectedUpdates), additives, display.projectedTaskIds);
-  const next = replaceProjectTasksById({ ...project, contractedTaskSchedules: capture.contractedTaskSchedules,
+  const revisedEnd = edits.flatMap(edit => edit.latest ? [edit.latest] : []).sort().at(-1);
+  const endDate = revisedEnd && revisedEnd > project.endDate ? revisedEnd : project.endDate;
+  const next = replaceProjectTasksById({ ...project, endDate, contractedTaskSchedules: capture.contractedTaskSchedules,
     monthlySchedule: Object.keys(monthlySchedule).length ? monthlySchedule : undefined }, updated);
-  const deadline = getAllTasks(graph).flatMap(task => task.operationalReschedule?.closingDeadline ? [task.operationalReschedule.closingDeadline] : []).sort()[0] ?? project.endDate;
-  return { next, changes, deadline, late: changes.filter(change => change.end > deadline),
+  const deadline = getAllTasks(graph).flatMap(task => task.operationalReschedule?.closingDeadline ? [task.operationalReschedule.closingDeadline] : []).sort()[0] ?? endDate;
+  return { next, changes, deadline, windowViolations, late: changes.filter(change => change.end > deadline),
     movedAllocations: [...scheduled.allocations].filter(([id, allocations]) =>
       JSON.stringify(plans.get(id)?.allocations) !== JSON.stringify(allocations)).map(([id, allocations]) => ({
         id, label: baseProjection.get(id)?.name ?? id, allocations,
       })),
-    allocations: monthlySchedule[edit.serviceId]?.allocations ?? {} };
+    allocations: edits.length === 1 ? monthlySchedule[edits[0].serviceId]?.allocations ?? {} : {} };
 }

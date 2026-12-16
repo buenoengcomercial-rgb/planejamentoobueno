@@ -1,6 +1,7 @@
 import type { AuditUserInfo } from '@/lib/audit';
 import { logToProject } from '@/lib/audit';
 import { proposeMonthlySchedule, type MonthlyEdit } from '@/lib/monthlyScheduleCommand';
+import { readMonthlyScheduleImport } from '@/lib/monthlyScheduleImport';
 import { scheduleDateISO } from '@/lib/scheduleCalendar';
 import { monthlyPeriodLabel } from '@/lib/physicalFinancialSchedule';
 import PhysicalFinancialGrid from './PhysicalFinancialGrid';
@@ -42,7 +43,7 @@ export default function MonthlyExecutionSchedule({
 }: Props) {
   const [selectedView, setView] = useState<'monthly' | 'gantt'>('monthly');
   const view = mode === 'gantt' ? 'gantt' : mode === 'physicalFinancial' ? 'monthly' : selectedView;
-  const [proposal, setProposal] = useState<{ edit: MonthlyEdit; preview: ReturnType<typeof proposeMonthlySchedule>; now: string }>();
+  const [proposal, setProposal] = useState<{ edit: MonthlyEdit | MonthlyEdit[]; preview: ReturnType<typeof proposeMonthlySchedule>; now: string }>();
   const [proposalError, setProposalError] = useState('');
   const [checking, setChecking] = useState(false);
   const [read, setRead] = useState(0);
@@ -79,6 +80,17 @@ export default function MonthlyExecutionSchedule({
   }, [independentMeasurementConfirmed, projectId, read, repository]);
 
   const { measurement, additives, measurementError, additiveError } = data;
+  const cutoff = project.uiState?.ganttMeasurementCutoff;
+  const setMeasurementCutoff = (number: number | undefined) => {
+    if (!commitMonthlySchedule || !measurement || (number !== undefined && !measurement.periods.some(p => p.number === number))) return;
+    commitMonthlySchedule(previous => logToProject({
+      ...previous, uiState: { ...previous.uiState, ganttMeasurementCutoff: number },
+    }, { ...auditActor, entityType: 'project', entityId: project.id, action: 'updated',
+      title: 'Base de execução do cronograma', description: number === undefined
+        ? 'Classificação automática por origem dos lançamentos.' : `Histórico de execução até a ${number}ª medição.`,
+      before: { cutoff: previous.uiState?.ganttMeasurementCutoff }, after: { cutoff: number },
+    }));
+  };
   const execution = useMemo(() => measurement === undefined || measurementError ? null
     : buildMonthlyExecution(measurement, project), [measurement, measurementError, project]);
   const additiveRows = useMemo(() => {
@@ -123,9 +135,21 @@ export default function MonthlyExecutionSchedule({
       setProposalError('');
       setProposal({ edit, now, preview: proposeMonthlySchedule(project, measurement, additives, edit, now) });
     } : saveMonthlyAllocation;
+  const loadPlanningFile = async (file?: File) => {
+    if (!file || !measurement || !additives || checking || proposal) return;
+    setProposalError('');
+    try {
+      if (file.size > 5_000_000) throw Error('Arquivo de programação maior que 5 MB.');
+      const edit = readMonthlyScheduleImport(JSON.parse(await file.text()), project, measurement, additives);
+      const now = scheduleDateISO(new Date());
+      setProposal({ edit, now, preview: proposeMonthlySchedule(project, measurement, additives, edit, now) });
+    } catch (cause) {
+      setProposalError(cause instanceof Error ? cause.message : 'Arquivo de programação inválido.');
+    }
+  };
 
   async function confirmMonthly() {
-    if (!proposal || !commitMonthlySchedule || !repository || !additives || checking) return;
+    if (!proposal || !commitMonthlySchedule || !repository || !additives || checking || proposal.preview.windowViolations.length) return;
     setChecking(true);
     setProposalError('');
     try {
@@ -147,12 +171,16 @@ export default function MonthlyExecutionSchedule({
         if (JSON.stringify(fresh.changes) !== JSON.stringify(preview.changes)
             || JSON.stringify(fresh.movedAllocations) !== JSON.stringify(preview.movedAllocations)
             || JSON.stringify(fresh.allocations) !== JSON.stringify(preview.allocations)
+            || fresh.windowViolations.length
+            || previous.uiState?.ganttMeasurementCutoff !== cutoff
             || JSON.stringify(previous.monthlySchedule) !== JSON.stringify(project.monthlySchedule)) {
           throw Error('O cronograma mudou desde a prévia. Revise o impacto antes de confirmar.');
         }
-        return logToProject(fresh.next, { ...auditActor, entityType: 'task', entityId: edit.serviceId, action: 'updated',
+        const batch = Array.isArray(edit);
+        return logToProject(fresh.next, { ...auditActor, entityType: batch ? 'project' : 'task', entityId: batch ? project.id : edit.serviceId, action: 'updated',
           title: 'Parcelas mensais reprogramadas', description: `${fresh.changes.length} atividade(s) ou marco(s) com datas recalculadas.`,
-          before: previous.monthlySchedule?.[edit.serviceId], after: fresh.next.monthlySchedule?.[edit.serviceId] });
+          before: batch ? edit.map(item => previous.monthlySchedule?.[item.serviceId] ?? null) : previous.monthlySchedule?.[edit.serviceId],
+          after: batch ? edit.map(item => ({ id: item.serviceId, plan: fresh.next.monthlySchedule?.[item.serviceId] })) : fresh.next.monthlySchedule?.[edit.serviceId] });
       });
       setProposal(undefined);
     } catch (failure) {
@@ -172,13 +200,35 @@ export default function MonthlyExecutionSchedule({
       {!mode && <><Button type="button" variant={view === 'monthly' ? 'default' : 'outline'} aria-pressed={view === 'monthly'} onClick={() => setView('monthly')}>Cronograma físico-financeiro</Button>
       <Button type="button" variant={view === 'gantt' ? 'default' : 'outline'} aria-pressed={view === 'gantt'} onClick={() => setView('gantt')}>Gantt</Button></>}
       <Button type="button" variant="ghost" onClick={() => { setData({}); setRead(current => current + 1); }}>Conferir na nuvem</Button>
+      {commitMonthlySchedule && !!measurement && !measurementError && <label className="flex items-center gap-2 text-sm">
+        Execução considerada até
+        <select className="rounded border bg-background p-2" value={cutoff ?? ''} disabled={checking || !!proposal}
+          onChange={event => setMeasurementCutoff(event.target.value ? Number(event.target.value) : undefined)}>
+          <option value="">Classificação automática</option>
+          {measurement.periods.map(period => <option key={period.id} value={period.number}>${period.number}ª medição</option>)}
+        </select>
+      </label>}
+      {mode === 'physicalFinancial' && commitMonthlySchedule && measurement && additives && cutoff && <label className="flex items-center gap-2 text-sm">
+        Arquivo de parcelas por EAP
+        <input type="file" accept=".json,application/json" disabled={checking || !!proposal} onChange={event => {
+          void loadPlanningFile(event.target.files?.[0]); event.target.value = '';
+        }} />
+      </label>}
     </div>
     {(additiveError || measurementError) && <p role="alert" className="px-4 py-3 text-sm text-destructive">
       Não foi possível confirmar {additiveError && measurementError && view === 'monthly' ? 'a Medição e o Aditivo' : additiveError ? 'o Aditivo' : 'a Medição'} na nuvem. Use “Conferir na nuvem” para tentar novamente.
     </p>}
+    {!proposal && proposalError && <p role="alert" className="px-4 py-3 text-sm text-destructive">{proposalError}</p>}
     {proposal && <section aria-label="Prévia da reprogramação mensal" className="space-y-2 border-b bg-card p-4">
       <h2 className="font-semibold">Prévia da reprogramação mensal</h2>
-      <p>Parcelas após o cálculo: {Object.entries(proposal.preview.allocations).map(([month, value]) => `${monthlyPeriodLabel(month)} · ${formatQuantity(value)}`).join(' · ') || 'Distribuição automática do Gantt'}</p>
+      {Array.isArray(proposal.edit) ? <p>{proposal.edit.length} serviços na programação importada.</p>
+        : <p>Parcelas após o cálculo: {Object.entries(proposal.preview.allocations).map(([month, value]) => `${monthlyPeriodLabel(month)} · ${formatQuantity(value)}`).join(' · ') || 'Distribuição automática do Gantt'}</p>}
+      {!!proposal.preview.windowViolations.length && <div role="alert" className="text-destructive">
+        <p>{proposal.preview.windowViolations.length} serviços ultrapassam a janela informada.</p>
+        <ul className="max-h-36 overflow-auto">
+          {proposal.preview.windowViolations.map(item => <li key={item.code}>{item.code} · {item.end.split('-').reverse().join('/')} · limite {item.latest.split('-').reverse().join('/')}</li>)}
+        </ul>
+      </div>}
       {!!proposal.preview.late.length && <p role="alert" className="text-destructive">A alteração leva {proposal.preview.late.length} atividade(s) após o prazo de {proposal.preview.deadline.split('-').reverse().join('/')}.</p>}
       {proposal.preview.movedAllocations.length > 0 && <ul className="max-h-32 overflow-auto text-sm" aria-label="Parcelas deslocadas">
         {proposal.preview.movedAllocations.map(row => <li key={row.id}>{row.label} · {Object.entries(row.allocations).map(([month, value]) => `${monthlyPeriodLabel(month)}: ${formatQuantity(value)}`).join(' · ')}</li>)}
@@ -187,7 +237,7 @@ export default function MonthlyExecutionSchedule({
         {proposal.preview.changes.map(change => <li key={change.id}>{change.label} · {change.oldStart} a {change.oldEnd} → {change.start} a {change.end}</li>)}
       </ul>}
       {proposalError && <p role="alert" className="text-destructive">{proposalError}</p>}
-      <Button disabled={checking} onClick={() => void confirmMonthly()}>Confirmar reprogramação</Button>{' '}
+      <Button disabled={checking || !!proposal.preview.windowViolations.length} onClick={() => void confirmMonthly()}>Confirmar reprogramação</Button>{' '}
       <Button disabled={checking} variant="outline" onClick={() => setProposal(undefined)}>Cancelar prévia</Button>
     </section>}
     {view === 'gantt' ? (userId && (measurement === undefined || !additives || measurementError || additiveError)

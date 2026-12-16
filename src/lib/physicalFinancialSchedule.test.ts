@@ -6,6 +6,8 @@ import { buildPhysicalFinancialSchedule, isValidMonthlyAllocation } from './phys
 import { applyProjectOperation } from './projectOperations';
 import { includeClosingSchedule } from './closingSchedule';
 import { getAllTasks } from '@/data/sampleProject';
+import { includeMeasuredSchedule } from './measuredSchedule';
+import { readMonthlyScheduleImport } from './monthlyScheduleImport';
 
 function fixture() {
   const { project, plans } = measurementFixture();
@@ -22,6 +24,40 @@ function fixture() {
 }
 
 describe('cronograma físico-financeiro', () => {
+  it('respeita a base escolhida para execução no Gantt e na grade sem editar as medições', () => {
+    const { project, candidate, task, service } = fixture();
+    const period = candidate.periods[0];
+    candidate.periods = [
+      { ...period, id: 'm4', number: 4, status: 'draft', startDate: '2026-11-29', endDate: '2026-12-14' },
+      { ...period, id: 'm6', number: 6, status: 'draft', startDate: '2026-12-29', endDate: '2027-01-27' },
+    ];
+    candidate.entries = [
+      { projectId: project.id, serviceId: service.id, measurementId: 'm4',
+        rows: [{ ...newMeasuredRow('previous-estimate'), multiplier: 4, origin: { kind: 'fiscal_proposal' } }] },
+      { projectId: project.id, serviceId: service.id, measurementId: 'm6',
+        rows: [{ ...newMeasuredRow('manual-forecast'), multiplier: 6, origin: { kind: 'manual' } }] },
+    ];
+    project.uiState = { ganttMeasurementCutoff: 4 };
+    project.monthlySchedule = { [task.id]: { allocations: { '2027-02': service.contracted - 4 } } };
+    const original = JSON.stringify(candidate);
+    const row = buildPhysicalFinancialSchedule(project, candidate, []).rows.find(item => item.id === task.id)!;
+    expect(row.measured['2026-12'].quantity).toBe(4);
+    expect(row.measured['2027-01']).toBeUndefined();
+    expect(row.balance).toBe(service.contracted - 4);
+    expect(row.fiscalDraft).toBe(false);
+    expect(row.allocations).toEqual({ '2027-02': row.balance });
+    const measured = includeMeasuredSchedule(project, candidate, []);
+    expect(measured.references.get(task.id)?.map(reference => [reference.number, reference.qty])).toEqual([[4, 4]]);
+    const importRow = { eap: row.code, balance: row.balance, earliest: '2027-01-05', latest: '2027-01-29',
+      allocations: { '2027-01': row.balance } };
+    const payload = { projectId: project.id, measuredThrough: 4, rows: [importRow] };
+    expect(readMonthlyScheduleImport(payload, project, candidate, [])).toEqual([{
+      serviceId: task.id, allocations: importRow.allocations, earliest: importRow.earliest, latest: importRow.latest,
+    }]);
+    expect(() => readMonthlyScheduleImport({ ...payload, rows: [{ ...importRow, balance: row.balance + 1 }] },
+      project, candidate, [])).toThrow(/saldo/);
+    expect(JSON.stringify(candidate)).toBe(original);
+  });
   it('inclui itens sem medição e distribui o saldo por dias úteis do Gantt', () => {
     const { project, candidate, task, service } = fixture();
     const result = buildPhysicalFinancialSchedule(project, candidate, []);
