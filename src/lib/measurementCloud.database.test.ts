@@ -13,8 +13,8 @@ import { measurementCapturePatch } from './measurementCapturePatch';
 import { measurementDeletionPatch } from './measurementDeletionPatch';
 import { measurementConcurrentCommand } from './measurementConcurrentCommand';
 import { deleteMeasuredPeriod, restoreMeasuredPeriod } from './measurementLifecycle';
-import { fromOperationalWorkspace, measurementOperation, type MeasurementOperationalWorkspace } from './measurementOperational';
-import { measurementBulletin } from './measurementWorkspace';
+import { applyMeasurementOperationReceipt, fromOperationalWorkspace, measurementOperation, type MeasurementOperationReceipt, type MeasurementOperationalWorkspace } from './measurementOperational';
+import { measurementBulletin, measurementFiscalTotals } from './measurementWorkspace';
 import { splitDecemberMeasurement } from './measurementFiscalSplit';
 const projectId='00000000-0000-4000-8000-000000000001', userId='00000000-0000-4000-8000-000000000002', planId='00000000-0000-4000-8000-000000000003';
 type DeltaAudit = MeasurementWorkspace['audit'][number] & {periodDelta?: {kind:string;periodId:string;afterPeriod?:MeasuredPeriod}};
@@ -93,6 +93,7 @@ beforeAll(async()=>{
   await db.exec(await readFile(new URL('../../supabase/migrations/20261128190000_measurement_december_fiscal_split.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261128210000_measurement_fiscal_split_operational_order.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261216160000_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261217100000_measurement_fiscal_adjustment.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../drizzle/migrations/0012_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
  const f=measurementFixture(); f.project.id=projectId; f.plans[0].id=planId; f.plans[0].storagePath=`${projectId}/${planId}/drawing.png`;
  base=prepareIncorporation(await createIncorporationBackup(f.project,f.plans,[])).candidate;
@@ -139,7 +140,7 @@ describe('documento operacional v2 sem histórico acumulado',()=>{
  const send=async(before:MeasurementWorkspace,after:MeasurementWorkspace)=>{
   const command=measurementOperation(before,after);
   const rpc=command.changes.bulletins?'patch_measurement_bulletin_v2':'commit_measurement_operation_v2';
-  return (await db.query<{value:unknown}>(`SELECT ${rpc}($1,$2) value`,[projectId,JSON.stringify(command)])).rows[0].value;
+  return (await db.query<{value:MeasurementOperationReceipt}>(`SELECT ${rpc}($1,$2) value`,[projectId,JSON.stringify(command)])).rows[0].value;
  };
  it('confirma uma célula da sexta medição em um cadastro grande e preserva as quatro primeiras',async()=>{
   const before=structuredClone(base);
@@ -214,6 +215,28 @@ describe('documento operacional v2 sem histórico acumulado',()=>{
   await expect(send(current,other)).rejects.toThrow('Sem permissão');
   await db.exec("SET test.role='owner'");
   console.log('bulletin field patch',JSON.stringify({bytes:JSON.stringify(command).length,commitMs:Math.round(elapsed)}));
+ });
+ it('concilia centavos no boletim com recibo sem editar itens, preços ou BDI',async()=>{
+  const current=await convert();
+  const candidate=editMeasuredBulletin(current,actor,'m1',{fiscalAdjustmentCents:6});
+  const receipt=await send(current,candidate);
+  expect(receipt.changes.bulletins?.[0].fields).toEqual([{path:['fiscalAdjustmentCents'],before:null,after:6}]);
+  const saved=await loadOperational();
+  const rehydrated=applyMeasurementOperationReceipt(current,receipt);
+  expect(measurementBulletin(rehydrated,'m1')).toEqual(measurementBulletin(saved,'m1'));
+  expect(monthlyLines(saved,'m1')).toEqual(monthlyLines(current,'m1'));
+  expect(measurementBulletin(saved,'m1').contract).toEqual(measurementBulletin(current,'m1').contract);
+  expect(saved.periods.slice(1)).toEqual(current.periods.slice(1));
+  expect(measurementFiscalTotals(editMeasuredBulletin(current,actor,'m1',{fiscalAdjustmentCents:1}),'m1',96401.90).fiscalTotal).toBe(96401.91);
+  expect(measurementFiscalTotals(editMeasuredBulletin(current,actor,'m1',{fiscalAdjustmentCents:2}),'m1',302694.20).fiscalTotal).toBe(302694.22);
+  expect(measurementFiscalTotals(saved,'m1',233469.75)).toEqual({itemsTotal:233469.75,adjustment:0.06,fiscalTotal:233469.81});
+  const clear=editMeasuredBulletin(saved,actor,'m1',{fiscalAdjustmentCents:0});
+  const bad=measurementOperation(saved,clear);
+  bad.event.id='invalid-fiscal-adjustment';
+  bad.changes.bulletins![0].fields[0].after=100;
+  await expect(db.query('SELECT patch_measurement_bulletin_v2($1,$2)',[projectId,JSON.stringify(bad)])).rejects.toThrow('99 centavos');
+  await send(saved,clear);
+  expect(measurementBulletin(await loadOperational(),'m1')).not.toHaveProperty('fiscalAdjustmentCents');
  });
  it('o patch de boletim respeita bloqueios fiscais e recusa BDI inválido sem gravar recibo',async()=>{
   const current=await convert();
