@@ -92,6 +92,8 @@ beforeAll(async()=>{
   await db.exec(await readFile(new URL('../../supabase/migrations/20261119170000_measurement_bulletin_fields.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261128190000_measurement_december_fiscal_split.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261128210000_measurement_fiscal_split_operational_order.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261216160000_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../drizzle/migrations/0012_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
  const f=measurementFixture(); f.project.id=projectId; f.plans[0].id=planId; f.plans[0].storagePath=`${projectId}/${planId}/drawing.png`;
  base=prepareIncorporation(await createIncorporationBackup(f.project,f.plans,[])).candidate;
 },20000);
@@ -139,6 +141,32 @@ describe('documento operacional v2 sem histórico acumulado',()=>{
   const rpc=command.changes.bulletins?'patch_measurement_bulletin_v2':'commit_measurement_operation_v2';
   return (await db.query<{value:unknown}>(`SELECT ${rpc}($1,$2) value`,[projectId,JSON.stringify(command)])).rows[0].value;
  };
+ it('confirma uma célula da sexta medição em um cadastro grande e preserva as quatro primeiras',async()=>{
+  const before=structuredClone(base);
+  before.services=Array.from({length:542},(_,index)=>({...base.services[0],id:`service-${index}`,availableFromNumber:1}));
+  before.periods=Array.from({length:6},(_,index)=>({
+   id:`00000000-0000-4000-8000-${String(index+200).padStart(12,'0')}`,number:index+1,status:'draft' as const,
+   startDate:`2027-0${index+1}-01`,endDate:`2027-0${index+1}-28`,
+  }));
+  before.entries=before.periods.flatMap(period=>before.services.slice(0,300).map((service,index)=>({
+   projectId,measurementId:period.id,serviceId:service.id,rows:[{...newMeasuredRow(`r-${period.number}-${index}`),multiplier:1}],
+  })));
+  before.plans=[];
+  const current=await convert(before);
+  const period=current.periods[5];
+  const service=current.services[220];
+  const row=entryFor(current,period.id,service.id).rows[0];
+  const edited=editMeasuredRow(current,actor,period.id,service.id,{...row,multiplier:3});
+  const receipt=await send(current,edited);
+  expect(await send(current,edited)).toEqual(receipt);
+  const saved=await loadOperational();
+  expect(entryFor(saved,period.id,service.id).rows[0].multiplier).toBe(3);
+  const historical=new Set(current.periods.slice(0,4).map(p=>p.id));
+  expect(saved.entries.filter(e=>historical.has(e.measurementId))).toEqual(current.entries.filter(e=>historical.has(e.measurementId)));
+  expect(saved.services).toEqual(current.services);
+  expect(saved.periods).toEqual(current.periods);
+  await seed();
+ },20000);
  it('grava o desdobramento em v2 com a nova 5ª na posição fiscal correta',async()=>{
   const before=structuredClone(base);
   const dates=[
