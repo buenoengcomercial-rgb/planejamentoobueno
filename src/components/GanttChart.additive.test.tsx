@@ -57,12 +57,14 @@ it('exporta a obra completa mesmo com o filtro crítico ativo e capítulos recol
   const monthlyRows = new Map();
   const measurementValues = { '2026-08': 100 };
   render(<GanttChart project={project} monthlyRows={monthlyRows} measurementValues={measurementValues}
-    onProjectChange={onProjectChange} collapsedPhaseIds={['phase-1']} readOnly />);
+    measurementContractedValue={200} onProjectChange={onProjectChange} collapsedPhaseIds={['phase-1']} readOnly />);
   fireEvent.click(screen.getByRole('button', { name: /Crítico/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Exportar PDF' }));
-  await waitFor(() => expect(exportPdf).toHaveBeenCalledWith(expect.objectContaining({ project, monthlyRows, measurementValues })));
+  await waitFor(() => expect(exportPdf).toHaveBeenCalledWith(expect.objectContaining({
+    project, monthlyRows, measurementValues, contractedValue: 200,
+  })));
   fireEvent.click(screen.getByRole('button', { name: 'PDF por capítulos' }));
-  await waitFor(() => expect(exportPdf).toHaveBeenCalledWith(expect.objectContaining({ project, byChapter: true })));
+  await waitFor(() => expect(exportPdf).toHaveBeenCalledWith(expect.objectContaining({ project, byChapter: true, contractedValue: 200 })));
   expect(onProjectChange).not.toHaveBeenCalled();
 });
 

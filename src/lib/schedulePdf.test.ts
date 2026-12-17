@@ -168,6 +168,49 @@ describe('PDF do cronograma oficial', () => {
     expect(doc.getNumberOfPages()).toBe(1);
   });
 
+  it('imprime o valor e percentual acumulados após o último capítulo, somando dezembro uma vez', async () => {
+    const input = inputForPdf();
+    const doc = await buildSchedulePdfDocument({
+      ...input, byChapter: true, contractedValue: 2000,
+      measurementValues: { '2026-09': 500.01, '2026-10': 999.99, '2026-12': 600, '2027-02': -100 },
+      measurementPeriodValues: { '2026-12': [
+        { number: 4, value: 400, draft: false }, { number: 5, value: 200, draft: true },
+      ] },
+    });
+    expect(doc.getNumberOfPages()).toBe(1);
+    const [content] = pageContents(doc);
+    const [chapters, accumulated] = content.split('(Acumulado da obra) Tj');
+    expect(chapters).toContain('2 Proteção contra incêndio');
+    expect(accumulated.match(/^\((.*)\) Tj$/gm)).toEqual([
+      '(500,01) Tj', '(25,00%) Tj',
+      '(1.500,00) Tj', '(75,00%) Tj',
+      '(2.100,00) Tj', '(105,00%) Tj',
+      '(2.100,00) Tj', '(105,00%) Tj',
+      '(2.000,00) Tj', '(100,00%) Tj',
+      '(Página 1 de 1) Tj',
+    ]);
+  });
+
+  it('imprime o acumulado do PDF detalhado uma única vez após a última atividade', async () => {
+    const input = inputForPdf();
+    const tasks = Array.from({ length: 80 }, (_, index) => ({
+      ...task, id: `atividade-${index}`, contractItem: `2.1.${index + 1}`, name: `Atividade ${index + 1}`,
+    }));
+    input.monthlyRows.clear();
+    const doc = await buildSchedulePdfDocument({
+      ...input, contractedValue: 1500,
+      project: { ...project, phases: [{ ...project.phases[0], tasks }] },
+    });
+    const pages = pageContents(doc);
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.slice(0, -1).join('')).not.toContain('Acumulado da obra');
+    const lastPage = pages.at(-1)!;
+    expect(lastPage.split('Acumulado da obra')).toHaveLength(2);
+    expect(lastPage.lastIndexOf('Atividade 80')).toBeGreaterThanOrEqual(0);
+    expect(lastPage.indexOf('Acumulado da obra')).toBeGreaterThan(lastPage.lastIndexOf('Atividade 80'));
+    expect(lastPage).toContain('(100,00%) Tj');
+  });
+
   it('informa quando não há atividades para exportar', async () => {
     const input = inputForPdf();
     await expect(buildSchedulePdfDocument({ ...input, project: { ...project, phases: [], contractInfo: undefined } }))

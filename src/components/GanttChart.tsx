@@ -63,6 +63,7 @@ interface GanttChartProps {
   monthlyRows?: ReadonlyMap<string, ReturnType<typeof buildPhysicalFinancialSchedule>['rows'][number]>;
   measurementValues?: Readonly<Record<string, number>>;
   measurementPeriodValues?: Readonly<Record<string, Array<{ number: number; value: number; draft: boolean }>>>;
+  measurementContractedValue?: number;
   onEditMonthly?: (id: string) => void;
   financialForecastNode?: React.ReactNode | null;
   monthlyFinancialForecast?: Array<{
@@ -100,7 +101,7 @@ export default function GanttChart({
   onEditSuspension,
   financialForecastNode,
   monthlyFinancialForecast,
-  monthlyRows, measurementValues, measurementPeriodValues, onEditMonthly, measuredReferences,
+  monthlyRows, measurementValues, measurementPeriodValues, measurementContractedValue, onEditMonthly, measuredReferences,
   lockedTaskLabels = {},
   displayOnlyTaskIds,
   contractedQuantityAdjustments,
@@ -178,7 +179,8 @@ export default function GanttChart({
     setExportingPdf(mode);
     try {
       const { exportSchedulePdf } = await import('@/lib/schedulePdf');
-      await exportSchedulePdf({ project, monthlyRows, measurementValues, measurementPeriodValues, suspensionMap, byChapter: mode === 'chapters' });
+      await exportSchedulePdf({ project, monthlyRows, measurementValues, measurementPeriodValues,
+        contractedValue: measurementContractedValue, suspensionMap, byChapter: mode === 'chapters' });
     } catch (error) {
       toast.error(error instanceof Error && error.message === 'O cronograma está sem atividades para exportar.'
         ? error.message : 'Não foi possível gerar o PDF do cronograma. Tente novamente.');
