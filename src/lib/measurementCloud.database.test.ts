@@ -95,6 +95,7 @@ beforeAll(async()=>{
   await db.exec(await readFile(new URL('../../supabase/migrations/20261216160000_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261217100000_measurement_fiscal_adjustment.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261217110000_measurement_item_glosas.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261218100000_measurement_contract_cumulative_amounts.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../drizzle/migrations/0012_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
  const f=measurementFixture(); f.project.id=projectId; f.plans[0].id=planId; f.plans[0].storagePath=`${projectId}/${planId}/drawing.png`;
  base=prepareIncorporation(await createIncorporationBackup(f.project,f.plans,[])).candidate;
@@ -262,6 +263,27 @@ describe('documento operacional v2 sem histórico acumulado',()=>{
   const expected=monthlyLines(saved,'m2').find(line=>line.service.id===service.id)!;
   expect(fiscal).toMatchObject({qty:-2,accumulated:service.contracted,financial:{totalPeriod:expected.financial.totalPeriod}});
   await seed();
+ });
+ it('concilia o cálculo fiscal em competências parciais e no fechamento, sem reescrever lançamentos',async()=>{
+  const example=structuredClone(base);
+  const service=example.services.find(item=>item.id==='signs')!;
+  Object.assign(service,{contracted:0.5,priceNoBDI:3.10,priceWithBDI:3.87,importedPrice:true,bdi:25,
+    additiveAdjustments:[{additiveId:'a1',additiveVersion:1,compositionId:'c1',firstNumber:1,net:0.25,valueDeltaWithBDI:0.96,valueDeltaNoBDI:0.77}]});
+  example.entries=example.entries.filter(e=>e.serviceId!==service.id);
+  for(const [index,quantity] of [0.375,0.125].entries()) {
+   example.entries.push({projectId,measurementId:example.periods[index].id,serviceId:service.id,
+    rows:[{...newMeasuredRow('approved-cent-'+index),multiplier:quantity}]});
+  }
+  for(const [index,cents] of [1.44,0.48].entries()) {
+   const period=example.periods[index];
+   const fiscal=(await db.query<{line:ReturnType<typeof monthlyLines>[number]}>(`
+     SELECT line FROM public.measurement_fiscal_line_rows($1,$2) AS line
+     WHERE line->'service'->>'id'=$3`,[wire(example),JSON.stringify(period),service.id])).rows[0].line;
+   const client=monthlyLines(example,period.id).find(line=>line.service.id===service.id);
+   expect(fiscal).toEqual(client);
+   expect(fiscal.financial.totalPeriod).toBe(cents);
+  }
+  expect(monthlyLines(example,'m2').find(line=>line.service.id===service.id)?.financial.totalAccumulated).toBe(1.92);
  });
  it('o patch de boletim respeita bloqueios fiscais e recusa BDI inválido sem gravar recibo',async()=>{
   const current=await convert();
@@ -1505,7 +1527,7 @@ describe('transação da Medição na nuvem',()=>{
   expect(newResult).toEqual(oldResult);
   expect(newFirst).toEqual(oldFirst);
   expect(newMalformed).toEqual(oldMalformed);
-  await db.exec(await readFile(new URL('../../supabase/migrations/20261105120000_measurement_additive_quantity_adjustments.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261218100000_measurement_contract_cumulative_amounts.sql',import.meta.url),'utf8'));
   const fiscalLines=newResult as Array<{service:{id:string};qty:number;prior:number}>;
   expect(fiscalLines.find(line=>line.service.id===services[4].id)?.qty).toBe(50.5);
   expect(fiscalLines.find(line=>line.service.id===services[0].id)?.prior)

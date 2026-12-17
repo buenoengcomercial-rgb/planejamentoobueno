@@ -2,8 +2,8 @@ import type { ProductionQuantityDetail, MeasurementStatus, SavedMeasurement, Con
 import type { TakeoffCatalogPlan, TakeoffMeasure } from './planTakeoff';
 import { measureUnit, quantity } from './planTakeoff';
 import { detailTotal, withDetailValue, type DetailField } from './productionQuantityDetails';
-import { calculateMeasurementLine } from './measurementCalculations';
-import { calculateLineTotal, money2, sumMoney } from './financialEngine';
+import { calculateMeasurementLine, reconcileMeasurementAmounts } from './measurementCalculations';
+import { calculateLineTotal, sumMoney, trunc2 } from './financialEngine';
 import { nextMeasurementPeriod } from './measurementPeriodSequence';
 import type { MeasurementOperationalMetadata } from './measurementOperational';
 
@@ -85,41 +85,50 @@ export function isItemGlosas(value: unknown): value is Record<string, number> {
       && typeof quantity === 'number' && Number.isFinite(quantity) && quantity < 0);
 }
 
+function measurementServiceTerms(service: MeasuredService, number: number, unitWithBDI: number, unitNoBDI: number) {
+  const adjustments = service.additiveAdjustments ?? [];
+  const active = adjustments.filter(adjustment => adjustment.firstNumber <= number);
+  const quantity = service.contracted - adjustments
+    .filter(adjustment => adjustment.firstNumber > number)
+    .reduce((sum, adjustment) => sum + adjustment.net, 0);
+  const originalQuantity = quantity - active.reduce((sum, adjustment) => sum + adjustment.net, 0);
+  const contractWithBDI = active.length || service.importedPrice ? service.priceWithBDI : unitWithBDI;
+  const contractNoBDI = active.length || service.importedPrice ? service.priceNoBDI : unitNoBDI;
+  return {
+    active, quantity,
+    withBDI: sumMoney([calculateLineTotal(contractWithBDI, originalQuantity), ...active.map(adjustment => adjustment.valueDeltaWithBDI)]),
+    noBDI: sumMoney([calculateLineTotal(contractNoBDI, originalQuantity), ...active.map(adjustment => adjustment.valueDeltaNoBDI)]),
+  };
+}
+
 export function monthlyLines(w: MeasurementWorkspace, measurementId: string): MonthlyLine[] {
   const period = w.periods.find(p => p.id === measurementId);
   if (!period) throw new Error('Medição não encontrada.');
   // A submission is an archived proposal. Only fiscal approval freezes the working sheet.
   if (period.status === 'approved' && period.frozen) return structuredClone(period.frozen);
+  const earlier = w.periods.filter(p => p.number < period.number).sort((a, b) => a.number - b.number);
+  const previous = earlier.at(-1);
+  const previousFrozen = new Map(previous?.status === 'approved' ? previous.frozen?.map(line => [line.service.id, line.financial]) : []);
   return w.services.filter(s => s.availableFromNumber <= period.number).map(service => {
     const measured = entryQuantity(w, measurementId, service.id);
     const glosa = period.bulletin?.itemGlosas?.[service.id] ?? 0;
     const qty = measured + glosa;
-    const prior = w.periods.filter(p => p.number < period.number).reduce((sum, p) => sum + (p.status === 'approved' ? p.frozen?.find(l => l.service.id === service.id)?.qty ?? (entryQuantity(w, p.id, service.id) + (p.bulletin?.itemGlosas?.[service.id] ?? 0)) : entryQuantity(w, p.id, service.id) + (p.bulletin?.itemGlosas?.[service.id] ?? 0)), 0);
-    const adjustments = service.additiveAdjustments ?? [];
-    const active = adjustments.filter(adjustment => adjustment.firstNumber <= period.number);
-    const contracted = service.contracted - adjustments
-      .filter(adjustment => adjustment.firstNumber > period.number)
-      .reduce((sum, adjustment) => sum + adjustment.net, 0);
-    const periodService = active.length === adjustments.length ? service : { ...service, contracted };
+    const prior = earlier.reduce((sum, p) => sum + (p.status === 'approved' ? p.frozen?.find(l => l.service.id === service.id)?.qty ?? (entryQuantity(w, p.id, service.id) + (p.bulletin?.itemGlosas?.[service.id] ?? 0)) : entryQuantity(w, p.id, service.id) + (p.bulletin?.itemGlosas?.[service.id] ?? 0)), 0);
+    const line = calculateMeasurementLine({ quantityContracted: service.contracted, quantityPeriod: measured, fiscalGlosaQuantity: glosa, quantityPriorAccum: prior, unitPriceNoBDI: service.priceNoBDI, bdiPercent: service.bdi });
+    const { unitPriceWithBDI, unitPriceNoBDI } = line;
+    const contract = measurementServiceTerms(service, period.number, unitPriceWithBDI, unitPriceNoBDI);
+    const priorContract = previous && contract.active.some(adjustment => adjustment.firstNumber > previous.number)
+      ? measurementServiceTerms(service, previous.number, unitPriceWithBDI, unitPriceNoBDI) : contract;
+    const contracted = contract.quantity;
+    const periodService = contract.active.length === (service.additiveAdjustments?.length ?? 0) ? service : { ...service, contracted };
     if (periodService !== service) {
-      if (active.length) periodService.additiveAdjustments = active;
+      if (contract.active.length) periodService.additiveAdjustments = contract.active;
       else delete periodService.additiveAdjustments;
     }
-    const financial = calculateMeasurementLine({ quantityContracted: contracted, quantityPeriod: measured, fiscalGlosaQuantity: glosa, quantityPriorAccum: prior, unitPriceNoBDI: service.priceNoBDI, bdiPercent: service.bdi });
-    // Imported contractual prices/totals follow the existing synthetic-budget branch.
-    if (service.importedPrice) {
-      financial.totalContracted = calculateLineTotal(service.priceWithBDI, contracted);
-      financial.totalContractedNoBDI = calculateLineTotal(service.priceNoBDI, contracted);
-      financial.totalBalance = Math.max(0, money2(financial.totalContracted - financial.totalAccumulated));
-      financial.totalBalanceNoBDI = Math.max(0, money2(financial.totalContractedNoBDI - financial.totalAccumulatedNoBDI));
-    }
-    if (active.length) {
-      const originalQuantity = service.contracted - adjustments.reduce((sum, adjustment) => sum + adjustment.net, 0);
-      financial.totalContracted = sumMoney([calculateLineTotal(service.priceWithBDI, originalQuantity), ...active.map(adjustment => adjustment.valueDeltaWithBDI)]);
-      financial.totalContractedNoBDI = sumMoney([calculateLineTotal(service.priceNoBDI, originalQuantity), ...active.map(adjustment => adjustment.valueDeltaNoBDI)]);
-      financial.totalBalance = Math.max(0, money2(financial.totalContracted - financial.totalAccumulated));
-      financial.totalBalanceNoBDI = Math.max(0, money2(financial.totalContractedNoBDI - financial.totalAccumulatedNoBDI));
-    }
+    line.quantityBalance = Math.max(0, contracted - line.quantityCurrentAccum);
+    const percent = contracted > 0 ? (line.quantityCurrentAccum / contracted) * 100 : 0;
+    line.percentExecuted = trunc2(percent);
+    const financial = reconcileMeasurementAmounts(line, contract, prior, priorContract, previousFrozen.get(service.id));
     return { service: periodService, qty, prior, accumulated: financial.quantityCurrentAccum, balance: financial.quantityBalance, financial };
   });
 }

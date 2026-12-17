@@ -9,7 +9,7 @@
 // Reexporta do motor financeiro único (src/lib/financialEngine.ts).
 // Não duplicar regras de truncamento/BDI aqui.
 export { trunc2, money2, calculateUnitPriceWithBDI } from './financialEngine';
-import { trunc2, calculateUnitPriceWithBDI } from './financialEngine';
+import { trunc2, money2, calculateUnitPriceWithBDI } from './financialEngine';
 
 export interface MeasurementLineInput {
   quantityContracted: number;
@@ -76,6 +76,45 @@ export function calculateMeasurementLine(input: MeasurementLineInput): Measureme
     totalAccumulatedNoBDI,
     totalBalanceNoBDI,
     percentExecuted,
+  };
+}
+
+export interface MeasurementContractBasis {
+  quantity: number;
+  withBDI: number;
+  noBDI: number;
+}
+
+type AccumulatedAmount = Pick<MeasurementLineResult, 'totalAccumulated' | 'totalAccumulatedNoBDI'>;
+
+/** Value the contracted quantity on the approved financial basis, including
+ * additive cents. Physical excess remains visible at the existing unit price. */
+export function measurementAmount(quantity: number, contracted: number, total: number, unitPrice: number): number {
+  if (contracted <= 0) return trunc2(unitPrice * quantity);
+  if (quantity >= contracted - 1e-8)
+    return money2(total + trunc2(unitPrice * Math.max(0, quantity - contracted)));
+  const amount = total === trunc2(unitPrice * contracted) ? unitPrice * quantity : total * quantity / contracted;
+  return trunc2(amount);
+}
+
+/** A period is the difference between two cumulative amounts. Truncate on
+ * the cumulative basis so splitting the same work into periods never loses cents. */
+export function reconcileMeasurementAmounts(
+  line: MeasurementLineResult, contract: MeasurementContractBasis, priorQuantity: number,
+  priorContract: MeasurementContractBasis = contract, frozenPrior?: AccumulatedAmount,
+): MeasurementLineResult {
+  const accumulated = measurementAmount(line.quantityCurrentAccum, contract.quantity, contract.withBDI, line.unitPriceWithBDI);
+  const accumulatedNoBDI = measurementAmount(line.quantityCurrentAccum, contract.quantity, contract.noBDI, line.unitPriceNoBDI);
+  const prior = frozenPrior?.totalAccumulated
+    ?? measurementAmount(priorQuantity, priorContract.quantity, priorContract.withBDI, line.unitPriceWithBDI);
+  const priorNoBDI = frozenPrior?.totalAccumulatedNoBDI
+    ?? measurementAmount(priorQuantity, priorContract.quantity, priorContract.noBDI, line.unitPriceNoBDI);
+  return {
+    ...line, totalContracted: contract.withBDI, totalContractedNoBDI: contract.noBDI,
+    totalAccumulated: accumulated, totalAccumulatedNoBDI: accumulatedNoBDI,
+    totalPeriod: money2(accumulated - prior), totalPeriodNoBDI: money2(accumulatedNoBDI - priorNoBDI),
+    totalBalance: Math.max(0, money2(contract.withBDI - accumulated)),
+    totalBalanceNoBDI: Math.max(0, money2(contract.noBDI - accumulatedNoBDI)),
   };
 }
 

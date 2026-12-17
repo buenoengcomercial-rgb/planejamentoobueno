@@ -4,7 +4,7 @@ import { getChapterTree, getChapterNumbering, type ChapterNode } from '@/lib/cha
 import {
   trunc2,
   money2,
-  calculateMeasurementLine,
+  calculateMeasurementLine, reconcileMeasurementAmounts,
 } from '@/lib/measurementCalculations';
 import { computeTaskForecast } from '@/lib/measurementForecast';
 import type { Row, GroupNode } from '@/components/measurement/types';
@@ -313,7 +313,7 @@ export function useMeasurementRows({
         unitPriceIsEstimated = withBDI > 0;
       }
 
-      const calc = calculateMeasurementLine({
+      const line = calculateMeasurementLine({
         quantityContracted: qtyContracted,
         quantityPeriod: qtyPeriod,
         quantityPriorAccum: qtyPriorAccum,
@@ -324,16 +324,15 @@ export function useMeasurementRows({
       // Quando vinculado à Sintética, preserva totais contratados EXATOS da planilha (money2, sem trunc)
       const valueContracted = matchedBudget
         ? calculateLineTotal(matchedBudget.unitPriceWithBDI, qtyContracted)
-        : calc.totalContracted;
+        : line.totalContracted;
       const valueContractedNoBDI = matchedBudget
         ? calculateLineTotal(matchedBudget.unitPriceNoBDI, qtyContracted)
-        : calc.totalContractedNoBDI;
-      const valueBalance = matchedBudget
-        ? Math.max(0, money2(valueContracted - calc.totalAccumulated))
-        : calc.totalBalance;
-      const valueBalanceNoBDI = matchedBudget
-        ? Math.max(0, money2(valueContractedNoBDI - calc.totalAccumulatedNoBDI))
-        : calc.totalBalanceNoBDI;
+        : line.totalContractedNoBDI;
+      const calc = reconcileMeasurementAmounts(line, {
+        quantity: qtyContracted, withBDI: valueContracted, noBDI: valueContractedNoBDI,
+      }, qtyPriorAccum);
+      const valueBalance = calc.totalBalance;
+      const valueBalanceNoBDI = calc.totalBalanceNoBDI;
 
       const fc = computeTaskForecast({
         task,
