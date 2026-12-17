@@ -3,8 +3,23 @@ import {
   trunc2,
   calculateUnitPriceWithBDI,
   calculateMeasurementLine,
+  reconcileMeasurementAmounts,
   calculateMeasurementTotals,
 } from './measurementCalculations';
+
+describe('fechamento financeiro por acumulado', () => {
+  it('distribui frações do centavo pelas competências e fecha o contrato', () => {
+    const basis = { quantity: 1, withBDI: 1.03, noBDI: 1.03 };
+    const values = [0, 0.33, 0.66].map((prior, index) => {
+      const line = calculateMeasurementLine({ unitPriceNoBDI: 1.03, bdiPercent: 0,
+        quantityContracted: 1, quantityPriorAccum: prior, quantityPeriod: index < 2 ? 0.33 : 0.34 });
+      return reconcileMeasurementAmounts(line, basis, prior);
+    });
+    expect(values.map(line => line.totalPeriod)).toEqual([0.33, 0.34, 0.36]);
+    expect(values.map(line => line.totalAccumulated)).toEqual([0.33, 0.67, 1.03]);
+    expect(values.at(-1)?.totalBalance).toBe(0);
+  });
+});
 
 describe('trunc2', () => {
   it('trunca sem arredondar para baixo', () => {

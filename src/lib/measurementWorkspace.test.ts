@@ -273,6 +273,16 @@ describe('Medição independente', () => {
     expect(monthlyLines(next.workspace, 'm1').find(l => l.service.id === service.id)?.financial.totalContracted).toBe(0.96);
     expect(monthlyLines(next.workspace, 'm3').find(l => l.service.id === service.id)?.financial.totalContracted).toBe(1.92);
     expect(calculateLineTotal(3.87, 0.5)).toBe(1.93);
+    const emptyFourth = addMeasuredPeriod(next.workspace, actor);
+    const fourth = emptyFourth.periods.at(-1)!.id;
+    let measured = editMeasuredRow(emptyFourth, actor, 'm3', service.id, { ...newMeasuredRow('partial'), multiplier: 0.375 });
+    measured = editMeasuredRow(measured, actor, fourth, service.id, { ...newMeasuredRow('closing'), multiplier: 0.125 });
+    const partial = monthlyLines(measured, 'm3').find(line => line.service.id === service.id)!;
+    const closed = monthlyLines(measured, fourth).find(line => line.service.id === service.id)!;
+    expect(partial.financial).toMatchObject({ totalPeriod: 1.44, totalAccumulated: 1.44, totalBalance: 0.48 });
+    expect(closed.financial).toMatchObject({ totalPeriod: 0.48, totalAccumulated: 1.92, totalBalance: 0 });
+    expect(closed).toMatchObject({ qty: 0.125, balance: 0, accumulated: 0.5 });
+    expect(monthlyLines(measured, 'm1')).toEqual(monthlyLines(original, 'm1'));
   });
   it('inventário não trunca acima de mil registros', async () => {
     const f = measurementFixture(); f.project.phases[1].tasks[0].dailyLogs = Array.from({ length: 1200 }, (_, i) => ({ id: `l${i}`, date: '2026-09-21', actualQuantity: 0, plannedQuantity: 0 }));
