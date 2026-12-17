@@ -22,17 +22,27 @@ export function formulasForUnit(unit: string): DetailFormula[] {
   return ['STANDARD', 'A*B'];
 }
 
+export const roundMeasurementQuantity = (quantity: number) => Math.round(quantity * 100 + 1e-9) / 100;
+
 export function detailPartial(row: ProductionQuantityDetail): number {
   const formula = detailFormula(row);
   const factors = formulaFields(formula).map(field => row[field] ?? 0);
   const usedFactors = formula === 'STANDARD' ? factors.filter(value => value !== 0) : factors;
   if (usedFactors.length === 0) return 0;
   const value = usedFactors.reduce((product, factor) => product * factor, 1);
-  return Number.isFinite(value) && value >= 0 ? value : 0;
+  if (!Number.isFinite(value) || value < 0) return 0;
+  return row.quantityDecimals === 2 ? roundMeasurementQuantity(value) : value;
 }
 
 export function detailTotal(rows: ProductionQuantityDetail[]): number {
-  return rows.reduce((sum, row) => sum + detailPartial(row), 0);
+  let historical = 0;
+  let cents = 0;
+  for (const row of rows) {
+    const quantity = detailPartial(row);
+    if (row.quantityDecimals === 2) cents += Math.round(quantity * 100);
+    else historical += quantity;
+  }
+  return historical + cents / 100;
 }
 
 export function isBlankDetailRow(row: ProductionQuantityDetail): boolean {

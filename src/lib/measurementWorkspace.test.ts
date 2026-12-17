@@ -12,6 +12,21 @@ import { monthlyExportRows } from './measurementMonthlyExport';
 const actor: MeasurementActor = { id: 'tester', name: 'Teste isolado', canEdit: true, canReview: true };
 const setup = async () => { const f = measurementFixture(); const backup = await createIncorporationBackup(f.project, f.plans, []); return { ...f, backup, plan: prepareIncorporation(backup) }; };
 describe('Medição independente', () => {
+  it('salva e calcula novos quantitativos com duas casas, mantendo as linhas históricas', async () => {
+    const before = (await setup()).plan.candidate;
+    const historical = { ...newMeasuredRow('antiga'), multiplier: 4.14857143 };
+    before.entries.push({ projectId: before.projectId, measurementId: 'm1', serviceId: 'signs', rows: [historical] });
+    const current = editMeasuredRow(before, actor, 'm2', 'signs', { ...newMeasuredRow('nova'), multiplier: 4.14857143 });
+    const line = monthlyLines(current, 'm2').find(item => item.service.id === 'signs')!;
+    expect(entryFor(current, 'm1', 'signs').rows).toEqual([historical]);
+    expect(entryFor(current, 'm2', 'signs').rows[0]).toMatchObject({ quantityDecimals: 2, multiplier: 4.15 });
+    expect(line).toMatchObject({ qty: 4.15, prior: 4.14857143 });
+    const compound = editMeasuredRow(current, actor, 'm2', 'signs',
+      { ...newMeasuredRow('composta'), formula: 'A*B', multiplier: 3, measuredQuantity: 0.005 });
+    expect(monthlyLines(compound, 'm2').find(item => item.service.id === 'signs')?.qty).toBe(4.17);
+    const unchanged = editMeasuredRow(compound, actor, 'm1', 'signs', { ...historical, comment: 'Histórico' });
+    expect(monthlyLines(unchanged, 'm1').find(item => item.service.id === 'signs')?.qty).toBe(4.14857143);
+  });
   it('glosa apenas o excedente na medição atual e preserva histórico e saldo dos demais itens', async () => {
     let before = (await setup()).plan.candidate;
     before = addMeasuredPeriod(before, actor);
@@ -275,13 +290,13 @@ describe('Medição independente', () => {
     expect(calculateLineTotal(3.87, 0.5)).toBe(1.93);
     const emptyFourth = addMeasuredPeriod(next.workspace, actor);
     const fourth = emptyFourth.periods.at(-1)!.id;
-    let measured = editMeasuredRow(emptyFourth, actor, 'm3', service.id, { ...newMeasuredRow('partial'), multiplier: 0.375 });
-    measured = editMeasuredRow(measured, actor, fourth, service.id, { ...newMeasuredRow('closing'), multiplier: 0.125 });
+    let measured = editMeasuredRow(emptyFourth, actor, 'm3', service.id, { ...newMeasuredRow('partial'), multiplier: 0.37 });
+    measured = editMeasuredRow(measured, actor, fourth, service.id, { ...newMeasuredRow('closing'), multiplier: 0.13 });
     const partial = monthlyLines(measured, 'm3').find(line => line.service.id === service.id)!;
     const closed = monthlyLines(measured, fourth).find(line => line.service.id === service.id)!;
-    expect(partial.financial).toMatchObject({ totalPeriod: 1.44, totalAccumulated: 1.44, totalBalance: 0.48 });
-    expect(closed.financial).toMatchObject({ totalPeriod: 0.48, totalAccumulated: 1.92, totalBalance: 0 });
-    expect(closed).toMatchObject({ qty: 0.125, balance: 0, accumulated: 0.5 });
+    expect(partial.financial).toMatchObject({ totalPeriod: 1.42, totalAccumulated: 1.42, totalBalance: 0.50 });
+    expect(closed.financial).toMatchObject({ totalPeriod: 0.50, totalAccumulated: 1.92, totalBalance: 0 });
+    expect(closed).toMatchObject({ qty: 0.13, balance: 0, accumulated: 0.5 });
     expect(monthlyLines(measured, 'm1')).toEqual(monthlyLines(original, 'm1'));
   });
   it('inventário não trunca acima de mil registros', async () => {
