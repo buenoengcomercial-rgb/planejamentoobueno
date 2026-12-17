@@ -96,6 +96,7 @@ beforeAll(async()=>{
   await db.exec(await readFile(new URL('../../supabase/migrations/20261217100000_measurement_fiscal_adjustment.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261217110000_measurement_item_glosas.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261218100000_measurement_contract_cumulative_amounts.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261218110000_measurement_quantity_precision.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../drizzle/migrations/0012_measurement_validator_indexed_entries.sql',import.meta.url),'utf8'));
  const f=measurementFixture(); f.project.id=projectId; f.plans[0].id=planId; f.plans[0].storagePath=`${projectId}/${planId}/drawing.png`;
  base=prepareIncorporation(await createIncorporationBackup(f.project,f.plans,[])).candidate;
@@ -284,6 +285,23 @@ describe('documento operacional v2 sem histórico acumulado',()=>{
    expect(fiscal.financial.totalPeriod).toBe(cents);
   }
   expect(monthlyLines(example,'m2').find(line=>line.service.id===service.id)?.financial.totalAccumulated).toBe(1.92);
+ });
+ it('confirma duas casas nos lançamentos novos e mantém a precisão do histórico',async()=>{
+  const example=structuredClone(base);
+  const prior={...newMeasuredRow('original-legacy'),multiplier:4.14857143};
+  example.entries.push({projectId,measurementId:'m1',serviceId:'signs',rows:[prior]});
+  const current=await convert(example);
+  const edited=editMeasuredRow(current,actor,'m2','signs',{...newMeasuredRow('new-rounded'),multiplier:4.14857143});
+  await send(current,edited);
+  const saved=await loadOperational();
+  expect(entryFor(saved,'m1','signs').rows).toEqual([prior]);
+  expect(entryFor(saved,'m2','signs').rows[0]).toMatchObject({multiplier:4.15,quantityDecimals:2});
+  const line=(await db.query<{value:{qty:number;prior:number}}>(`
+    SELECT line AS value FROM public.measurement_fiscal_line_rows($1,$2) line
+    WHERE line->'service'->>'id'='signs'`,[wire(saved),JSON.stringify(saved.periods[1])])).rows[0].value;
+  expect(line).toMatchObject({qty:4.15,prior:4.14857143});
+  const compound={...newMeasuredRow(),formula:'A*B',multiplier:3,measuredQuantity:0.005,quantityDecimals:2};
+  expect((await db.query<{qty:string}>('SELECT measurement_detail_quantity($1)::text qty',[JSON.stringify([compound])])).rows[0].qty).toBe('0.02');
  });
  it('o patch de boletim respeita bloqueios fiscais e recusa BDI inválido sem gravar recibo',async()=>{
   const current=await convert();
@@ -1564,6 +1582,7 @@ describe('transação da Medição na nuvem',()=>{
   // materializer and projection before later capture tests use the same PGlite.
   await db.exec(await readFile(new URL('../../supabase/migrations/20261011210000_measurement_lifecycle_delta.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261011220000_measurement_capture_projection_delta.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/20261218110000_measurement_quantity_precision.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261011230000_measurement_deletion_projection_delta.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261012010000_measurement_plan_catalog_delta.sql',import.meta.url),'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/20261016020000_measurement_materialization_working_set.sql',import.meta.url),'utf8'));
@@ -1987,6 +2006,26 @@ describe('transação da Medição na nuvem',()=>{
     currentRevision:loaded.revision+1});
   expect((await db.query<{count:number}>(
     'SELECT count(*)::int count FROM measurement_workspace_events')).rows[0].count).toBe(0);
+ });
+ it('calcula captura nova em duas casas, preservando a geometria original na nuvem',async()=>{
+  await seed();
+  const w=await commit(editMeasuredRow(base,actor,'m1','detectors',newMeasuredRow('precise-geometry')));
+  w.plans[0].file=base.plans[0].file;
+  const plan=w.plans[0];
+  const mark={id:'precise-mark',name:'Comprimento',kind:'length' as const,page:1,
+    points:[{x:0,y:0},{x:414.857143,y:0}],projectId,measurementId:'m1',serviceId:'detectors'};
+  const candidate=captureMeasurement(w,actor,{measurementId:'m1',serviceId:'detectors',
+    rowId:'precise-geometry',field:'measuredQuantity'},{...plan,measures:[...plan.measures,mark]},mark);
+  const patch=measurementCapturePatch(w,candidate)!;
+  await db.query('SELECT patch_measurement_capture($1,$2,$3)',[projectId,w.revision,JSON.stringify(encodeMeasurementWorkspace(patch))]);
+  const saved=(await db.query<{value:MeasurementWorkspace}>('SELECT load_measurement_workspace($1) value',[projectId])).rows[0].value;
+  const row=entryFor(saved,'m1','detectors').rows.find(item=>item.id==='precise-geometry');
+  const savedMark=saved.plans[0].measures.find(item=>item.id===mark.id);
+  expect(row?.quantityDecimals).toBe(2);
+  expect(row?.measuredQuantity).toBeCloseTo(4.14857143,8);
+  expect(savedMark?.points).toEqual(mark.points);
+  const result=await db.query<{qty:string}>('SELECT measurement_detail_quantity($1)::text qty',[JSON.stringify([row])]);
+  expect(result.rows[0].qty).toBe('4.15');
  });
  it('captura 4, 5 e 11 UN com próxima linha vazia sem alterar os 2 UN já salvos',async()=>{
   await seed();

@@ -1,7 +1,7 @@
 import type { ProductionQuantityDetail, MeasurementStatus, SavedMeasurement, ContractInfo } from '@/types/project';
 import type { TakeoffCatalogPlan, TakeoffMeasure } from './planTakeoff';
 import { measureUnit, quantity } from './planTakeoff';
-import { detailTotal, withDetailValue, type DetailField } from './productionQuantityDetails';
+import { detailTotal, roundMeasurementQuantity, withDetailValue, type DetailField } from './productionQuantityDetails';
 import { calculateMeasurementLine, reconcileMeasurementAmounts } from './measurementCalculations';
 import { calculateLineTotal, sumMoney, trunc2 } from './financialEngine';
 import { nextMeasurementPeriod } from './measurementPeriodSequence';
@@ -357,7 +357,30 @@ function editIndependentManualRow(w: MeasurementWorkspace, actor: MeasurementAct
   };
   return { ...w, revision: w.revision + 1, entries, audit: [...w.audit, event] };
 }
+const quantityFields = ['multiplier', 'measuredQuantity', 'dimensionC', 'dimensionD'] as const;
+
+function hasNoMeasuredQuantity(row: MeasuredRow) {
+  return !row.sharedRecordId && (!row.origin || row.origin.kind === 'manual')
+    && quantityFields.every(field => !row[field]) && !sourceFields.some(field => row[field]);
+}
+
+function withNewMeasuredPrecision(row: MeasuredRow, previous?: MeasuredRow): MeasuredRow {
+  if (previous && previous.quantityDecimals !== 2 && !hasNoMeasuredQuantity(previous)) return row;
+  const updated: MeasuredRow = { ...row, quantityDecimals: 2 };
+  // Save direct quantities at two decimals. Keep geometry and factors of
+  // composed measurements so the final product is rounded only once.
+  const factors = quantityFields.filter(field => row[field]);
+  const field = factors[0];
+  if (factors.length === 1 && row.formula === 'STANDARD' && !sourceFields.some(key => row[key])
+    && Number.isFinite(row[field]) && row[field]! >= 0) {
+    updated[field] = roundMeasurementQuantity(row[field]!);
+  }
+  return updated;
+}
+
 export function editMeasuredRow(w: MeasurementWorkspace, actor: MeasurementActor, mid: string, sid: string, row: MeasuredRow) {
+  const prior = entryFor(w, mid, sid).rows.find(existing => existing.id === row.id);
+  row = withNewMeasuredPrecision(row, prior);
   const quick = editIndependentManualRow(w, actor, mid, sid, row);
   if (quick) return quick;
   return transactMeasurement(w, actor, 'Editar detalhe', next => {
@@ -407,7 +430,8 @@ export function pasteMeasuredRow(w: MeasurementWorkspace, actor: MeasurementActo
         row[f] = { ...source, measureId: id };
       }
     }
-    const destination = entryFor(next, mid, sid); putEntry(next, { ...destination, rows: [...destination.rows, row] });
+    const destination = entryFor(next, mid, sid);
+    putEntry(next, { ...destination, rows: [...destination.rows, clip.mode === 'copy' ? withNewMeasuredPrecision(row) : row] });
   });
 }
 /** A new, independent DXF mark changes one cell and one drawing. Keep the
@@ -432,12 +456,12 @@ function captureIndependentMark(w: MeasurementWorkspace, actor: MeasurementActor
   const value = quantity(mark.kind, mark.points, scale, mark.heightMeters);
   if (value === null) throw new Error('Geometria insuficiente.');
   if (!Number.isFinite(value) || value < 0) throw new Error('Quantidade inválida.');
-  const updatedRow: MeasuredRow = {
+  const updatedRow = withNewMeasuredPrecision({
     ...row, ...withDetailValue(row, field, value),
     [source]: { planId: plan.id, planName: plan.name, floor: plan.floor, page: mark.page,
       measureId: mark.id, measureName: mark.name, kind: mark.kind, resultUnit: measureUnit(mark.kind, scale),
       heightMeters: mark.heightMeters, points: structuredClone(mark.points) },
-  };
+  }, row);
   const updatedEntry = { ...entry, rows: entry.rows.map((prior, index) => index === rowIndex ? updatedRow : prior) };
   const period = w.periods.find(item => item.id === measurementId)!;
   if (entryQuantity(w, measurementId, serviceId) !== detailTotal(updatedEntry.rows)) {
@@ -485,7 +509,9 @@ export function captureMeasurement(w: MeasurementWorkspace, actor: MeasurementAc
       const field = (['multiplier', 'measuredQuantity', 'dimensionC', 'dimensionD'] as const)[sourceFields.indexOf(ref.f)];
       const r = withDetailValue(ref.r, field, value);
       r[ref.f] = remove ? undefined : { planId: mergedPlan.id, planName: mergedPlan.name, floor: mergedPlan.floor, page: mark.page, measureId: mark.id, measureName: mark.name, kind: mark.kind, resultUnit: measureUnit(mark.kind, mergedPlan.scales[mark.page] ?? null), heightMeters: mark.heightMeters, points: structuredClone(mark.points) };
-      propagate(next, entryFor(next, ref.e.measurementId, ref.e.serviceId), { ...ref.r, ...r });
+      const updated = { ...ref.r, ...r };
+      propagate(next, entryFor(next, ref.e.measurementId, ref.e.serviceId),
+        remove ? updated : withNewMeasuredPrecision(updated, ref.r));
     }
   });
 }

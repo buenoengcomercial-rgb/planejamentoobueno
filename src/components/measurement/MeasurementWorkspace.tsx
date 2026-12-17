@@ -10,7 +10,7 @@ import type { IncorporationBackup } from '@/lib/measurementIncorporation';
 import { prepareIncorporation, incorporateApprovedAdditive, additiveIncorporationPeriodBlock, pendingAdditiveIncorporationCount } from '@/lib/measurementIncorporation';
 import type { Additive, Project } from '@/types/project';
 import { resolveAnalyticComposition, type AnalyticProject } from '@/lib/analyticLinks';
-import { detailTotal, isBlankDetailRow } from '@/lib/productionQuantityDetails';
+import { detailTotal, formulaFields, isBlankDetailRow, roundMeasurementQuantity } from '@/lib/productionQuantityDetails';
 import { AnalyticView, type MeasurementDetailSelection } from './MeasurementDetailFooter';
 import type { TakeoffCatalogPlan, TakeoffMeasure, TakeoffRepository, TakeoffDraft } from '@/lib/planTakeoff';
 import { reconcileDrawingCatalog } from '@/lib/measurementDrawingCatalog';
@@ -68,14 +68,25 @@ function confirmedRowDraft(workspace: Workspace, draft: WorkspaceDraft): boolean
     const quantity = Number(draft.changes.multiplier);
     if (!Number.isFinite(quantity) || quantity < 0) return false;
     const rows = entryFor(workspace, draft.measurementId, draft.serviceId).rows;
-    return rows.length === 1 && rows[0].origin?.kind === 'manual' && rows[0].multiplier === quantity;
+    return rows.length === 1 && rows[0].origin?.kind === 'manual'
+      && rows[0].multiplier === (rows[0].quantityDecimals === 2 ? roundMeasurementQuantity(quantity) : quantity);
   }
   const rowId = draft.rowId === '__new__' ? draft.changes.createdRowId : draft.rowId;
   if (typeof rowId !== 'string' || rowId.startsWith('__')) return false;
   const row = workspace.entries.find(entry => entry.measurementId === draft.measurementId && entry.serviceId === draft.serviceId)?.rows.find(item => item.id === rowId);
   const changes = Object.entries(draft.changes).filter(([key]) => key !== 'createdRowId');
-  return !!row && changes.length > 0
-    && changes.every(([key, value]) => matchesRowDraftValue(key, row[key as keyof typeof row], value));
+  if (!row || !changes.length) return false;
+  const directQuantity = row.quantityDecimals === 2 && row.formula === 'STANDARD'
+    && !sourceFields.some(field => row[field]);
+  return changes.every(([key, value]) => {
+    const confirmed = row[key as keyof typeof row];
+    if (matchesRowDraftValue(key, confirmed, value)) return true;
+    if (!directQuantity || !numericDraftFields.has(key)) return false;
+    const quantity = typeof value === 'string' || typeof value === 'number' ? Number(String(value).replace(',', '.')) : NaN;
+    return Number.isFinite(quantity) && quantity >= 0 && confirmed === roundMeasurementQuantity(quantity)
+      && formulaFields('STANDARD').every(field => field === key ||
+        !(Object.prototype.hasOwnProperty.call(draft.changes, field) ? Number(String(draft.changes[field]).replace(',', '.')) : row[field]));
+  });
 }
 
 /** Real workspace UI, with an explicitly injected persistence boundary. No Project setter. */
@@ -1889,7 +1900,7 @@ export default function MeasurementWorkspace({ repository, actor, incorporationB
        renderQuantity={row => { const l = lineByTaskId.get(row.taskId)!; const s = l.service, e = entryByTaskId.get(s.id) ?? entryFor(workspace, active, s.id); return <QuantityEntryInput key={`${active}-${s.id}`} storedValue={l.qty} displayPrecision={2} aria-label={`Quantidade de ${s.description}`} className="no-spinner h-6 w-full min-w-0 rounded border border-transparent bg-transparent px-1 text-right text-[11px] tabular-nums hover:border-primary/30 focus:border-primary disabled:bg-transparent" type="number" inputMode="decimal" min="0" step="any" title={`Clique para abrir o detalhe da ${period!.number}ª medição`} aria-expanded={expanded?.taskId === s.id && expanded.mode === 'quantity'} onClick={() => selectDetailAfterLocalSave({ taskId: s.id, mode: 'quantity' })} readOnly={quantityLocked || !!period?.bulletin?.itemGlosas?.[s.id] || e.rows.length > 1 || e.rows.some(r => r.origin?.kind !== 'manual' || sourceFields.some(f => r[f]) || r.sharedRecordId || r.measuredQuantity || r.dimensionC || r.dimensionD)} onChange={event => saveDraft(active, s.id, '__manual__', { multiplier: event.target.value })} onKeyDown={event => { if (['ArrowUp', 'ArrowDown'].includes(event.key)) event.preventDefault(); if (event.key === 'Enter') event.currentTarget.blur(); }} onWheel={event => event.currentTarget.blur()} onBlur={event => {
             const value = Number(event.currentTarget.value.replace(',', '.')); if (value === l.qty) { if (!busy.current && !recovery && !detailQueue.current.length) clearDraft(active, s.id, '__manual__', undefined, operationalCloud); return; }
             if (!Number.isFinite(value) || value < 0) { event.currentTarget.value = String(l.qty); return; }
-            const newRow = newMeasuredRow(); if (!bufferDetail(s.id, w => { const row = entryFor(w, active, s.id).rows[0] ?? newRow; return editMeasuredRow(w, actor, active, s.id, { ...newMeasuredRow(row.id), comment: row.comment || 'Quantidade informada', origin: row.origin ?? { kind: 'manual' }, multiplier: value }); }, clearCommittedDraft(active, s.id, '__manual__'), '__manual__')) event.currentTarget.value = String(l.qty);
+            const newRow = newMeasuredRow(); if (!bufferDetail(s.id, w => { const row = entryFor(w, active, s.id).rows[0] ?? newRow; return editMeasuredRow(w, actor, active, s.id, { ...newMeasuredRow(row.id), comment: row.comment || 'Quantidade informada', origin: row.origin ?? { kind: 'manual' }, quantityDecimals: row.quantityDecimals, multiplier: value }); }, clearCommittedDraft(active, s.id, '__manual__'), '__manual__')) event.currentTarget.value = String(l.qty);
           }}/>; }}
        renderDetail={row => { const l = lineByTaskId.get(row.taskId)!; const s = l.service, e = entryByTaskId.get(s.id) ?? entryFor(workspace, active, s.id); return <ProductionQuantityDetails key={`${active}-${s.id}`} heading={`Detalhe de quantitativos · ${period!.number}ª medição`} rows={e.rows} unit={s.unit} dailyQuantity={l.qty} applied readOnly={quantityLocked} periodMode keyboardNavigation referenceLabel="Serviços / medições" canOpenPlan onApply={() => undefined}
             onDraftChange={(rid, changes) => saveDraft(active, s.id, rid, changes)}

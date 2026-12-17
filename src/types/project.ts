@@ -273,6 +273,8 @@ export interface DailyProductionLog {
 
 export interface ProductionQuantityDetail {
   id: string;
+  /** Precision of the measured result in new fiscal Measurement rows. */
+  quantityDecimals?: 2;
   /** Identidade comum das linhas coladas por referência; cada tarefa conserva seu id de linha. */
   sharedRecordId?: string;
   location: string;
