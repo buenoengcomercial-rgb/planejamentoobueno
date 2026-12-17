@@ -5,7 +5,8 @@ import { replaceProjectTasksById } from '@/lib/taskTree';
 import { settleReleaseProject } from '@/lib/scheduleReleaseMath';
 import { applyExecutionRevision, includeReleaseMilestones } from '@/lib/scheduleExecutionRevision';
 import { includeMeasuredSchedule, stripMeasuredSchedule } from '@/lib/measuredSchedule';
-import type { MeasurementWorkspace } from '@/lib/measurementWorkspace';
+import { monthlyLines, type MeasurementWorkspace } from '@/lib/measurementWorkspace';
+import { sumMoney } from '@/lib/financialEngine';
 import { includeClosingSchedule, calculateClosingCPM } from '@/lib/closingSchedule';
 import { calculateProjectSchedule } from '@/domains/schedule/useCalculatedProject';
 import { applyProjectedProjectOperation } from '@/lib/projectOperations';
@@ -47,6 +48,11 @@ export default function OperationalGanttChart({ project, confirmedAdditives = NO
     [monthlyPresentation, confirmedMeasurement]);
   const fiscalPeriodTotals = useMemo(() => monthlyPresentation ? measurementValuesByPeriod(confirmedMeasurement ?? null) : undefined,
     [monthlyPresentation, confirmedMeasurement]);
+  const fiscalContractedValue = useMemo(() => {
+    if (!monthlyPresentation || !confirmedMeasurement) return undefined;
+    const latest = [...confirmedMeasurement.periods].sort((a, b) => b.number - a.number)[0];
+    return latest ? sumMoney(monthlyLines(confirmedMeasurement, latest.id).map(line => line.financial.totalContracted)) : undefined;
+  }, [monthlyPresentation, confirmedMeasurement]);
   const monthlyRows = useMemo(() => monthly ? new Map(monthly.rows.map(row => [row.id, row])) : undefined, [monthly]);
   const selectedMonthly = editMonthlyId ? monthlyRows?.get(editMonthlyId) : undefined;
   const ganttProject = useMemo(() => {
@@ -148,6 +154,7 @@ export default function OperationalGanttChart({ project, confirmedAdditives = NO
       measuredReferences={monthlyPresentation ? measured.references : undefined}
       measurementValues={fiscalTotals}
       measurementPeriodValues={fiscalPeriodTotals}
+      measurementContractedValue={fiscalContractedValue}
       onEditMonthly={onSaveMonthly ? setEditMonthlyId : undefined}
       onProjectChange={updateOperationalProject}
       displayOnlyTaskIds={new Set([...measured.lockedIds].filter(id => id.startsWith('measured:')))}

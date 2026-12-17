@@ -1,7 +1,8 @@
 import { render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { prepareIncorporation } from '@/lib/measurementIncorporation';
-import { newMeasuredRow, monthlyTotal } from '@/lib/measurementWorkspace';
+import { newMeasuredRow, monthlyLines, monthlyTotal } from '@/lib/measurementWorkspace';
+import { sumMoney } from '@/lib/financialEngine';
 import { getAllTasks } from '@/data/sampleProject';
 import { measurementFixture } from '@/test/measurementWorkspaceFixture';
 import OperationalGanttChart from './OperationalGanttChart';
@@ -118,4 +119,6 @@ it('reúne a execução e o saldo na mesma linha com o total fiscal da competên
   expect(rows.some(task => task.id.startsWith('measured:'))).toBe(false);
   expect(visible.monthlyRows?.get('detectors')?.measured['2026-09']).toMatchObject({ quantity: 200, evidence: ['1ª medição'] });
   expect(visible.measurementValues?.['2026-09']).toBe(monthlyTotal(candidate, 'm1'));
+  expect(visible.measurementContractedValue)
+    .toBe(sumMoney(monthlyLines(candidate, 'm1').map(line => line.financial.totalContracted)));
 });

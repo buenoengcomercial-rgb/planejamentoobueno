@@ -1,7 +1,7 @@
 import type { jsPDF } from 'jspdf';
 import type { CellInput } from 'jspdf-autotable';
 import type { Project } from '@/types/project';
-import { calculateLineTotal } from './financialEngine';
+import { calculateLineTotal, sumMoney } from './financialEngine';
 import { flattenPhasesByChapter, getChapterNumbering } from './chapters';
 import { isStatusOnlySuspension, type AdditiveScheduleSuspensionMeta } from './additiveSchedule';
 import { executionMonth } from './monthlyExecution';
@@ -17,6 +17,7 @@ interface SchedulePdfInput {
   monthlyRows: ReadonlyMap<string, MonthlyRow>;
   measurementValues?: Readonly<Record<string, number>>;
   measurementPeriodValues?: Readonly<Record<string, Array<{ number: number; value: number; draft: boolean }>>>;
+  contractedValue?: number;
   suspensionMap?: Readonly<Record<string, AdditiveScheduleSuspensionMeta>>;
   byChapter?: boolean;
 }
@@ -128,6 +129,13 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
   const { groups, months, measurementValues, numbers } = buildSchedulePdfData(input);
   if (!groups.length) throw new Error('O cronograma está sem atividades para exportar.');
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+  const contractedValue = input.contractedValue
+    ?? (sumMoney(Array.from(input.monthlyRows.values(), row => row.contractedValue)) || project.totalBudget);
+  let accumulated = 0;
+  const accumulatedLabels = months.map(month => {
+    accumulated = sumMoney([accumulated, measurementValues[month]]);
+    return [money.format(accumulated), contractedValue > 0 ? monthlyPercentage(accumulated / contractedValue) : '—'];
+  });
   const monthHeaders = months.map(month => {
     const periods = input.measurementPeriodValues?.[month] ?? [];
     return [
@@ -221,10 +229,12 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
     : (calendarWidth - minimumCalendarWidth) / (preferredCalendarWidth - minimumCalendarWidth);
   const monthWidths = minimumMonthWidths.map(column => column + growth * Math.max(0, preferredMonthWidth - column));
   doc.setFont('helvetica', 'bold').setFontSize(rowFontSize);
-  const monthFonts = monthHeaders.map((lines, index) => {
+  const fitMonthFont = (lines: string[], index: number) => {
     const widest = lines.reduce((max, line) => Math.max(max, doc.getTextWidth(line)), 1);
     return Math.min(rowFontSize, rowFontSize * (monthWidths[index] - 2 * monthPadding - 0.2) / widest);
-  });
+  };
+  const monthFonts = monthHeaders.map(fitMonthFont);
+  const accumulatedFonts = accumulatedLabels.map(fitMonthFont);
   const body: CellInput[][] = [];
   const portions = new Map<number, Portions>();
   function addRow(labels: CellInput[], row: Portions) {
@@ -253,6 +263,15 @@ export async function buildSchedulePdfDocument(input: SchedulePdfInput): Promise
       }
     }
   }
+  const accumulatedStyle = { fillColor: '#e2e8f0', fontStyle: 'bold' as const };
+  body.push([
+    { content: 'Acumulado da obra', colSpan: leadingColumns, styles: { ...accumulatedStyle, halign: 'left' } },
+    ...accumulatedLabels.map<CellInput>((lines, index) => ({
+      content: lines.join('\n'),
+      styles: { ...accumulatedStyle, halign: 'center', fontSize: accumulatedFonts[index],
+        cellPadding: { top: 1.4, bottom: 1.4, left: monthPadding, right: monthPadding } },
+    })),
+  ]);
   autoTable(doc, {
     theme: 'grid',
     tableWidth: width,
