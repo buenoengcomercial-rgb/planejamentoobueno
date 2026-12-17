@@ -17,7 +17,7 @@ export const fmtBRL = (n: number) => {
 };
 // Keep the currency symbol and amount together, including table/group totals.
 export const fmtTableBRL = fmtBRL;
-export const fmtNum = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+export const fmtNum = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 export const fmtCoefficient = (n: number) => n.toLocaleString('pt-BR', {
   minimumFractionDigits: 7,
   maximumFractionDigits: 7,

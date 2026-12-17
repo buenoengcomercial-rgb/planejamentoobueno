@@ -19,6 +19,20 @@ function setup(size = 402) {
   return { repository, saved: () => w, drafts: () => drafts };
 }
 
+it('exibe duas casas na planilha sem arredondar o quantitativo salvo', async () => {
+  const { repository, saved } = setup(1);
+  Object.assign(saved().entries[0].rows[0], { multiplier: 4.14857143, origin: { kind: 'manual' } });
+  render(<MeasurementWorkspace repository={repository} actor={actor}/>);
+  const cell = await screen.findByLabelText('Quantidade de Serviço 0');
+  expect(cell).toHaveValue(4.15);
+  fireEvent.focus(cell);
+  expect(cell).toHaveValue(4.14857143);
+  fireEvent.blur(cell);
+  expect(cell).toHaveValue(4.15);
+  expect(saved().entries[0].rows[0].multiplier).toBe(4.14857143);
+  expect(repository.commit).not.toHaveBeenCalled();
+});
+
 it('não cria rascunhos persistentes no modo nuvem e avisa antes de fechar com gravação pendente', async () => {
   const { repository } = setup(3);
   repository.savedLabel = 'Salvo na nuvem';

@@ -35,21 +35,29 @@ const navColumn: Record<DetailField, number> = { multiplier: 2, measuredQuantity
 const blankRow: ProductionQuantityDetail = { id: '__new__', location: '', comment: '', formula: 'STANDARD', multiplier: 0, measuredQuantity: 0, dimensionC: 0, dimensionD: 0 };
 
 /** Keep the native draft while focused. A remote update alone must never enqueue an edit. */
-export function QuantityEntryInput({ storedValue, onChange, onBlur, ...props }: InputHTMLAttributes<HTMLInputElement> & { storedValue: string | number }) {
+export function QuantityEntryInput({ storedValue, displayPrecision, onFocus, onChange, onBlur, ...props }: InputHTMLAttributes<HTMLInputElement> & { storedValue: string | number; displayPrecision?: number }) {
   const input = useRef<HTMLInputElement>(null);
   const edited = useRef(false);
+  const format = (value: string | number) => displayPrecision === undefined || !String(value).trim() || !Number.isFinite(Number(value))
+    ? String(value) : String(Number(Number(value).toFixed(displayPrecision)));
+  const displayValue = format(storedValue);
   useLayoutEffect(() => {
-    if (input.current && document.activeElement !== input.current) input.current.value = String(storedValue);
-  }, [storedValue]);
-  return <input {...props} ref={input} defaultValue={storedValue}
+    if (input.current && document.activeElement !== input.current) input.current.value = displayValue;
+  }, [displayValue]);
+  return <input {...props} ref={input} defaultValue={displayValue}
+    onFocus={event => {
+      if (displayPrecision !== undefined && !props.readOnly) event.currentTarget.value = String(storedValue);
+      onFocus?.(event);
+    }}
     onChange={event => { edited.current = true; onChange?.(event); }}
     onBlur={event => {
       if (!edited.current) {
-        event.currentTarget.value = String(storedValue);
+        event.currentTarget.value = displayValue;
         return;
       }
       edited.current = false;
       onBlur?.(event);
+      if (displayPrecision !== undefined) event.currentTarget.value = format(event.currentTarget.value);
     }}/>;
 }
 
